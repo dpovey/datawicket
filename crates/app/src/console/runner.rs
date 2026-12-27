@@ -4,16 +4,15 @@ use datawicket_core::{
     connection::{Connection, ServerConnectionId, TabId},
     engine::{EngineError, Place, PrepareRequest, RunEvent, Session},
 };
-use datawicket_runtime::{ConnectionError, Connections, Owner, SessionKey};
-use datawicket_store::Connections as ConnectionStore;
+use datawicket_runtime::{ConnectionSettings, Connections, Owner, SessionKey};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use super::{
-    access::{Access, Run, Write, Writes, is_same_place},
+    AskError,
+    access::{Access, Run, Write, Writes},
     export::{ExportError, Target},
     question::{Dangers, dangers},
-    run_error::RunError,
 };
 use crate::{read_route::ReadRoute, services::Services};
 
@@ -37,7 +36,7 @@ pub struct Runner {
 pub enum Update {
     Event(RunEvent),
     /// The run did not start. The last update.
-    Failed(RunError),
+    Failed(AskError),
     /// The last update of a run that could write, for whoever reads how it ended.
     Ended(Write),
 }
@@ -65,7 +64,7 @@ pub struct Prepared {
 type Answer<T> = oneshot::Sender<T>;
 
 enum Job {
-    Prepare(Prepare, Answer<Result<Prepared, RunError>>),
+    Prepare(Prepare, Answer<Result<Prepared, AskError>>),
     Run(Access, Run, mpsc::Sender<Update>),
     Export(Export, Answer<Result<u64, ExportError>>),
 }
@@ -73,14 +72,13 @@ enum Job {
 impl Runner {
     /// Every runner has a server connection of its own, so that one that is still stopping does
     /// not close the next one's.
-    pub fn start(services: &Services, connection: Connection, writes: Writes) -> Self {
+    pub fn start(services: &Services, connection: ConnectionSettings, writes: Writes) -> Self {
         let (jobs, waiting) = mpsc::unbounded_channel();
         let alive = services.workers.cancellation();
         let (user_name, user) = watch::channel(None);
         let tab = TabId::generate();
         let worker = Worker {
             connections: services.connections.clone(),
-            saved: services.saved.store.clone(),
             connection,
             tab,
             session: None,
@@ -108,7 +106,7 @@ impl Runner {
     }
 
     /// What a person should know before this runs. The answer is an error when the worker is gone.
-    pub fn prepare(&self, prepare: Prepare) -> oneshot::Receiver<Result<Prepared, RunError>> {
+    pub fn prepare(&self, prepare: Prepare) -> oneshot::Receiver<Result<Prepared, AskError>> {
         let (answer, prepared) = oneshot::channel();
         self.queue(Job::Prepare(prepare, answer));
         prepared
@@ -143,9 +141,8 @@ pub fn session_key(connection: &Connection) -> SessionKey {
 
 struct Worker {
     connections: Connections,
-    saved: ConnectionStore,
     /// What the person saw when they chose what to run.
-    connection: Connection,
+    connection: ConnectionSettings,
     tab: TabId,
     /// The one that was used last.
     session: Option<Weak<dyn Session>>,
@@ -183,7 +180,7 @@ impl Worker {
         self.session.as_ref()?.upgrade()
     }
 
-    async fn session(&mut self, cancel: &CancellationToken) -> Result<Arc<dyn Session>, RunError> {
+    async fn session(&mut self, cancel: &CancellationToken) -> Result<Arc<dyn Session>, AskError> {
         let session = cancel
             .run_until_cancelled(self.open())
             .await
@@ -194,19 +191,13 @@ impl Worker {
 
     /// `Connections` follows changed settings to wherever they lead, but what was allowed in the
     /// tab does not.
-    async fn open(&self) -> Result<Arc<dyn Session>, RunError> {
-        let key = session_key(&self.connection);
-        let session = self.reads.open(&self.connections, key).await?;
-        let saved = self.saved.load(key.connection).await;
-        // After opening, so that no change can come in between.
-        if is_same_place(&self.connection, &saved.map_err(ConnectionError::from)?) {
-            Ok(session)
-        } else {
-            Err(RunError::ConnectionChanged)
-        }
+    async fn open(&self) -> Result<Arc<dyn Session>, AskError> {
+        self.reads
+            .open_at(&self.connections, &self.connection)
+            .await
     }
 
-    async fn prepare(&mut self, prepare: &Prepare) -> Result<Prepared, RunError> {
+    async fn prepare(&mut self, prepare: &Prepare) -> Result<Prepared, AskError> {
         let session = self.session(&prepare.cancel).await?;
         let request = PrepareRequest {
             source: &prepare.source,
@@ -229,7 +220,7 @@ impl Worker {
     async fn start(
         &mut self,
         (access, run): (Access, Run),
-    ) -> Result<(Option<Write>, mpsc::Receiver<RunEvent>), RunError> {
+    ) -> Result<(Option<Write>, mpsc::Receiver<RunEvent>), AskError> {
         let session = self.session(&run.cancel).await?;
         // Counted before the engine looks at `cancel`. Whoever cancels and then finds nothing
         // counted knows that nothing will be sent.

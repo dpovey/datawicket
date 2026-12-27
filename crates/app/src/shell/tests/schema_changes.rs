@@ -30,6 +30,7 @@ impl Opened<'_> {
         self.shell.update_in(self.cx, |shell, window, cx| {
             shell.open_text((connection, source), (window, cx));
         });
+        enable_console_writes(self.cx);
         let ran = self.database.sources().len();
         self.cx.simulate_keystrokes("cmd-enter");
         self.wait_for(|it| it.database.sources().len(), &(ran + 1));
@@ -193,9 +194,14 @@ fn a_list_stays_when_its_connection_cannot_be_opened_again(cx: &mut TestAppConte
 #[gpui::test]
 fn the_tables_of_another_database_go_when_a_connection_is_edited(cx: &mut TestAppContext) {
     let (mut it, orders) = open_with(&["carts", "customers"], cx);
-    it.edit(orders, |orders| orders.name = "sales".to_owned());
+    it.has_tables(&["elsewhere"]);
+    it.edit(orders, |orders| {
+        orders.name = "sales".to_owned();
+        orders.read_only = true;
+    });
     it.wait_for(|it| it.rows()[1].clone(), &"  sales".to_owned());
     assert_eq!(it.rows()[2], "  - carts");
+    assert_eq!(*it.database.catalogs_asked.lock().unwrap(), 1);
 
     let refused = EngineError::Unsupported("tables".to_owned());
     *it.database.catalog_fails.lock().unwrap() = Some(refused);

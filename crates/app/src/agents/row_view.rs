@@ -212,12 +212,17 @@ impl AgentsPage {
                 .pl(indent(depth))
                 .children(label.map(|label| div().min_w_0().child(label))),
         );
-        let at = CELLS.get(self.column).copied();
-        let at = at.filter(|_| self.has_keyboard(RowKey::Levels(id), window));
+        let at = self
+            .has_keyboard(RowKey::Levels(id), window)
+            .then(|| CELLS[self.selected_column(cx)]);
         let controls = [Risk::Read, Risk::Change, Risk::High].into_iter();
         match levels {
             None => line,
             Some(levels) => line.children(controls.map(|risk| {
+                if risk != Risk::Read && known.is_some_and(|it| it.saved.read_only) {
+                    return cell(RISK_WIDTH)
+                        .child(datawicket_ui::Pill::new("Deny").icon(IconName::Lock));
+                }
                 let at = at.filter(|cell| cell.risk == risk).map(|cell| cell.effect);
                 cell(RISK_WIDTH).child(control((id, levels, risk), at, cx))
             })),

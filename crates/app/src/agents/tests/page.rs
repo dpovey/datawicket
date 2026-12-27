@@ -408,3 +408,88 @@ fn a_click_on_an_agent_shows_it(cx: &mut TestAppContext) {
     let shown = page.read_with(cx, |page, cx| page.shown_agent(cx));
     assert_eq!(shown, Some(second));
 }
+
+#[gpui::test]
+fn a_locked_connection_only_offers_read_permissions(cx: &mut TestAppContext) {
+    let world = all_environments();
+    let mut saved = world.connections[0].clone();
+    saved.read_only = true;
+    world.save(saved);
+    let (page, services, cx) = open_page(&world, cx);
+    let before = levels_of(&world, 0);
+    go_to(&page, RowKey::Levels(world.connections[0].id), cx);
+    cx.simulate_keystrokes("right right right right space");
+    settle(&world, (&services, cx));
+    assert_eq!(
+        levels_of(&world, 0),
+        Levels {
+            read: Effect::Deny,
+            ..before
+        }
+    );
+}
+
+#[gpui::test]
+fn crossing_a_locked_row_keeps_the_chosen_permission_column(cx: &mut TestAppContext) {
+    use crate::test_world::connection;
+    let world = World::of(vec![
+        connection(Environment::Development),
+        Connection {
+            position: 1,
+            read_only: true,
+            ..connection(Environment::Staging)
+        },
+        Connection {
+            position: 2,
+            ..connection(Environment::Production)
+        },
+    ]);
+    let (page, services, cx) = open_page(&world, cx);
+    let before = levels_of(&world, 2);
+    go_to(&page, RowKey::Levels(world.connections[0].id), cx);
+    cx.simulate_keystrokes("right right right right right");
+    go_to(&page, RowKey::Levels(world.connections[1].id), cx);
+    go_to(&page, RowKey::Levels(world.connections[2].id), cx);
+    cx.simulate_keystrokes("space");
+    settle(&world, (&services, cx));
+    assert_eq!(
+        levels_of(&world, 2),
+        Levels {
+            change: Effect::Deny,
+            ..before
+        }
+    );
+}
+
+#[test]
+fn a_writer_grant_adds_reads_only_when_the_reader_already_allows_them() {
+    use crate::agents::GrantScope;
+    use datawicket_core::connection::{Reader, ReaderSource};
+
+    let world = World::new(&[Environment::Production, Environment::Production]);
+    let mut access = world.access();
+    let mut writer = world.connections[0].clone();
+    let reader = world.connections[1].id;
+    assert_eq!(
+        access.grant_scope(&writer),
+        Some(GrantScope::ReadsAndChanges)
+    );
+    writer.target.reader = Some(Reader {
+        source: ReaderSource::Saved(reader),
+        fallback: false,
+    });
+    for (read, expected) in [
+        (Effect::Ask, GrantScope::WriterChanges),
+        (Effect::Deny, GrantScope::WriterChanges),
+        (Effect::Allow, GrantScope::WriterReadsAndChanges),
+    ] {
+        let levels = Levels {
+            read,
+            ..Levels::for_environment(Environment::Production)
+        };
+        access.levels.insert(reader, SavedLevels::Set(levels));
+        assert_eq!(access.grant_scope(&writer), Some(expected));
+    }
+    access.levels.remove(&reader);
+    assert_eq!(access.grant_scope(&writer), None);
+}

@@ -3,41 +3,18 @@ use std::{num::NonZeroU32, sync::Arc};
 use datawicket_core::{
     browse::{BrowseRequest, Condition, CountRequest, FilterRequest, PageContent, PageKey, Sort},
     catalog::{ObjectDetail, ObjectRef},
-    connection::Connection,
     edit::RowEdit,
-    engine::{Column, EditRequest, EngineError, Session},
+    engine::{Column, EditRequest, Session},
     value::Value,
 };
-use datawicket_runtime::{ConnectionError, Connections};
-use datawicket_store::Connections as ConnectionStore;
+use datawicket_runtime::{ConnectionSettings, Connections};
 
 use super::paging::Next;
-use crate::{
-    console::{Access, is_same_place},
-    read_route::ReadRoute,
-    services::Services,
-    sidebar::person,
-};
+pub use crate::read_route::AskError;
+use crate::{console::Access, read_route::ReadRoute, services::Services};
 
 /// As many rows as one question brings.
 pub const PAGE_ROWS: NonZeroU32 = NonZeroU32::new(200).unwrap();
-
-#[derive(Debug, Clone, thiserror::Error)]
-pub enum AskError {
-    #[error(transparent)]
-    Connection(#[from] ConnectionError),
-    /// What is on screen came from another server or environment.
-    #[error("the connection was changed")]
-    Moved,
-    #[error("the work stopped without an answer")]
-    NoAnswer,
-}
-
-impl From<EngineError> for AskError {
-    fn from(error: EngineError) -> Self {
-        Self::Connection(error.into())
-    }
-}
 
 /// Which rows are asked for, and in which order.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -50,8 +27,7 @@ pub struct Question {
 #[derive(Clone)]
 pub struct Place {
     connections: Connections,
-    saved: ConnectionStore,
-    connection: Connection,
+    connection: ConnectionSettings,
     pub object: ObjectRef,
     reads: ReadRoute,
 }
@@ -79,11 +55,10 @@ type Answer<T> = Result<T, AskError>;
 impl Place {
     pub fn new(
         services: &Services,
-        (connection, object, reads): (&Connection, &ObjectRef, ReadRoute),
+        (connection, object, reads): (&ConnectionSettings, &ObjectRef, ReadRoute),
     ) -> Self {
         Self {
             connections: services.connections.clone(),
-            saved: services.saved.store.clone(),
             connection: connection.clone(),
             object: object.clone(),
             reads,
@@ -100,14 +75,9 @@ impl Place {
     /// `Connections` follows changed settings to wherever they lead, but what is on screen does
     /// not.
     async fn session(&self) -> Answer<Arc<dyn Session>> {
-        let id = self.connection.id;
-        let session = self.reads.open(&self.connections, person(id)).await?;
-        let saved = self.saved.load(id).await.map_err(ConnectionError::from)?;
-        // After opening, so that no change can come in between.
-        match is_same_place(&self.connection, &saved) {
-            true => Ok(session),
-            false => Err(AskError::Moved),
-        }
+        self.reads
+            .open_at(&self.connections, &self.connection)
+            .await
     }
 
     fn request(&self, question: Question) -> BrowseRequest {

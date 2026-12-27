@@ -13,6 +13,7 @@ use super::{
     choices::{Field, Gap},
     draft::{Draft, Picked, host_port},
     fields::{full_width, labelled},
+    trouble::Trouble,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,6 +145,21 @@ impl ConnectionForm {
                 field: Field::Reader,
                 advice: "Choose a reader for this database and environment".to_owned(),
             })
+    }
+
+    pub(super) fn reader_conflict(&self, edited: &Connection, cx: &App) -> Option<Trouble> {
+        let before = self.draft.origin.saved.as_deref()?;
+        let affected: Vec<_> = self
+            .services
+            .known
+            .read(cx)
+            .all()
+            .iter()
+            .map(|writer| &writer.saved)
+            .filter(|writer| writer.loses_reader((before, edited)))
+            .map(|writer| writer.name.clone())
+            .collect();
+        (!affected.is_empty()).then(|| Trouble::in_use_as_reader(&affected))
     }
 
     pub(super) fn reader_menu(&self, cx: &Context<Self>) -> AnyElement {

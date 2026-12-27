@@ -94,10 +94,22 @@ pub struct App {
     client: AgentClient,
     caller: Caller,
     connections: Connections,
+    saved: SavedConnections,
     agents: Agents,
     agent: AgentId,
     connection: ConnectionId,
     _folder: TempDir,
+}
+
+async fn open_store(home: &Path) -> (Store, Arc<MemorySecrets>) {
+    let secrets = Arc::new(MemorySecrets::default());
+    let store = Store::open(OpenStore {
+        path: home.join("datawicket.db"),
+        sealer: Arc::new(KeychainSealer::load(secrets.as_ref()).await.unwrap()),
+    })
+    .await
+    .unwrap();
+    (store, secrets)
 }
 
 impl App {
@@ -113,13 +125,7 @@ impl App {
     ) -> Self {
         let folder = TempDir::new().unwrap();
         let home = folder.path();
-        let secrets = Arc::new(MemorySecrets::default());
-        let store = Store::open(OpenStore {
-            path: home.join("datawicket.db"),
-            sealer: Arc::new(KeychainSealer::load(secrets.as_ref()).await.unwrap()),
-        })
-        .await
-        .unwrap();
+        let (store, secrets) = open_store(home).await;
         let connection = connection((&*engine, server, environment), reader);
         let id = connection.id;
         let password = SavedPassword {
@@ -154,6 +160,7 @@ impl App {
             mcp: McpServer { broker, engines },
             caller: caller(&agent),
             connections,
+            saved,
             agents,
             agent: agent.id,
             connection: id,
@@ -224,6 +231,12 @@ impl App {
 
     pub async fn remove_agent(&self) {
         self.agents.delete(self.agent).await.unwrap();
+    }
+
+    pub async fn lock_writes(&self) {
+        let mut connection = self.saved.load(self.connection).await.unwrap();
+        connection.read_only = true;
+        self.saved.update(connection).await.unwrap();
     }
 
     /// The person's own session on the same connection.
@@ -322,6 +335,7 @@ fn connection(
         name: "shop".to_owned(),
         engine: engine.descriptor().id.clone(),
         environment,
+        read_only: false,
         target: Target {
             hosts: vec![server.address()],
             reader: reader.map(|reader| Reader {

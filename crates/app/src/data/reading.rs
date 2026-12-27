@@ -10,11 +10,13 @@ use super::{
     DataView, Described, InWindow, Shown, Whereabouts,
     ask::{AskError, Asked, Fetched, PAGE_ROWS, Question},
     paging::{Next, Total},
+    saving::AfterSave,
     sheet::Sheet,
 };
 use crate::{
     console::SHOWN_AFTER,
     grid::GridEvent,
+    read_route::ReadRoute,
     structure::{Remedy, SigningIn, Trouble},
     tree::TreeEvent,
 };
@@ -27,7 +29,7 @@ pub enum Reach {
     Start,
     More(PageKey),
     /// As many as there are now, and what is on screen stays there.
-    Again,
+    Again(ReadRoute),
 }
 
 /// Replacing it drops an older answer that is still on its way.
@@ -46,23 +48,15 @@ impl Reading {
 
     pub fn brings_other_rows(&self) -> bool {
         match self.reach {
-            Reach::Start | Reach::Again => true,
+            Reach::Start | Reach::Again(_) => true,
             Reach::More(_) => false,
         }
     }
 }
 
-pub fn trouble(title: &'static str, error: &AskError) -> Trouble {
-    match error {
-        AskError::Connection(error) => Trouble::of(title, error),
-        AskError::Moved => Trouble::connection_changed(),
-        AskError::NoAnswer => Trouble::failed(title, &error.to_string()),
-    }
-}
-
 /// Where there is no room for a button, so that `next` says what to do.
 pub fn in_words(title: &'static str, (error, next): (&AskError, &str)) -> String {
-    let trouble = trouble(title, error);
+    let trouble = Trouble::of(title, error);
     format!("{}. {} {next}", trouble.title, trouble.message)
 }
 
@@ -82,7 +76,7 @@ impl DataView {
                 let held = self.shown.as_ref().map_or(0, |shown| shown.held);
                 (Some(key.clone()), PAGE_ROWS, held)
             }
-            Reach::Again => {
+            Reach::Again(_) => {
                 let rows = u32::try_from(loaded.min(MOST_AT_ONCE)).ok();
                 let rows = rows.and_then(NonZeroU32::new).unwrap_or(PAGE_ROWS);
                 (None, rows.max(PAGE_ROWS), 0)
@@ -94,7 +88,10 @@ impl DataView {
             rows,
             held,
         };
-        let page = self.services.bridge.run(self.place().page(asked));
+        let page = self
+            .services
+            .bridge
+            .run(self.place_on(self.route_for(&reach)).page(asked));
         let work = cx.spawn_in(window, async move |view, cx| {
             let page = page.await.unwrap_or(Err(AskError::NoAnswer));
             finish(&view, page, cx);
@@ -112,10 +109,22 @@ impl DataView {
         cx.notify();
     }
 
+    fn route_for(&self, reach: &Reach) -> ReadRoute {
+        match reach {
+            Reach::More(_) => self.shown.as_ref().map_or(self.reads, |it| it.reads),
+            Reach::Start | Reach::Again(_) if self.after_save.is_some() => ReadRoute::Writer,
+            Reach::Start => self.reads,
+            Reach::Again(reads) => *reads,
+        }
+    }
+
     /// What is on screen, as it is now. That is not what was asked last when that failed.
     pub(super) fn read_shown_again(&mut self, (window, cx): InWindow<'_, '_>) {
         if let Some(shown) = &self.shown {
-            self.read((shown.question.clone(), Reach::Again), (window, cx));
+            self.read(
+                (shown.question.clone(), Reach::Again(ReadRoute::Writer)),
+                (window, cx),
+            );
         }
     }
 
@@ -136,14 +145,14 @@ impl DataView {
                     Some(_) => "This could not be read. The rows below are from before",
                     None => "The rows could not be read",
                 };
-                self.trouble = Some(trouble(title, &error));
+                self.trouble = Some(Trouble::of(title, &error));
                 return;
             }
         };
         self.trouble = None;
         match reach {
             Reach::More(_) => self.add_rows(fetched, cx),
-            Reach::Start | Reach::Again => {
+            Reach::Start | Reach::Again(_) => {
                 self.show((fetched, &reach), (window, cx));
                 self.after_reading_again(cx);
             }
@@ -159,6 +168,9 @@ impl DataView {
     }
 
     fn show(&mut self, (fetched, reach): (Fetched, &Reach), (window, cx): InWindow<'_, '_>) {
+        let question = self.wanted.clone();
+        let reads = self.route_for(reach);
+        let count = self.count_of(&fetched, (&question, reach, reads));
         let Fetched {
             columns,
             rows,
@@ -166,22 +178,15 @@ impl DataView {
             held,
             order_at_first,
         } = fetched;
-        let question = self.wanted.clone();
-        let stays = *reach == Reach::Again;
+        let stays = matches!(reach, Reach::Again(_));
         let selected = stays.then(|| self.selected_among(&rows, cx)).flatten();
         self.forget_places(cx);
-        let count = match next {
-            Next::End => {
-                let rows = u64::try_from(rows.len()).unwrap_or(u64::MAX);
-                (Total::Exactly(rows), None)
-            }
-            Next::After(_) | Next::OnlyFirst | Next::Full => self.count_of((&question, reach)),
-        };
         let fits = |shown: &Shown| shown.sheet.columns(cx) == columns.as_deref();
         match self.shown.as_mut().filter(|shown| fits(shown)) {
             Some(shown) => {
                 (shown.question, shown.next, shown.held) = (question, next, held);
                 (shown.total, shown.counting) = count;
+                shown.reads = reads;
                 shown.order_at_first = order_at_first;
                 shown.sheet.clone().replace((rows, selected), cx);
                 if *reach == Reach::Start {
@@ -193,6 +198,7 @@ impl DataView {
                 let sheet = Sheet::new((columns, rows), (window, cx));
                 sheet.add_to_menu(super::looking::menu(cx.weak_entity()), cx);
                 self.shown = Some(Shown {
+                    reads,
                     question,
                     order_at_first,
                     next,
@@ -211,11 +217,20 @@ impl DataView {
     }
 
     /// In another order there are as many as before.
-    fn count_of(&mut self, (question, reach): (&Question, &Reach)) -> (Total, Option<Task<()>>) {
-        let shown = self
-            .shown
-            .as_mut()
-            .filter(|shown| *reach == Reach::Start && shown.question.filter == question.filter);
+    fn count_of(
+        &mut self,
+        fetched: &Fetched,
+        (question, reach, reads): (&Question, &Reach, ReadRoute),
+    ) -> (Total, Option<Task<()>>) {
+        if fetched.next == Next::End {
+            let rows = u64::try_from(fetched.rows.len()).unwrap_or(u64::MAX);
+            return (Total::Exactly(rows), None);
+        }
+        let shown = self.shown.as_mut().filter(|shown| {
+            *reach == Reach::Start
+                && shown.reads == reads
+                && shown.question.filter == question.filter
+        });
         match shown {
             Some(shown) => (shown.total, shown.counting.take()),
             None => (self.estimate(question), None),
@@ -242,7 +257,7 @@ impl DataView {
                 view.estimate_again();
                 view.describe(cx);
                 let reach = match &view.shown {
-                    Some(shown) if shown.question == view.wanted => Reach::Again,
+                    Some(shown) if shown.question == view.wanted => Reach::Again(view.reads),
                     Some(_) | None => Reach::Start,
                 };
                 view.read((view.wanted.clone(), reach), (window, cx));
@@ -309,7 +324,10 @@ impl DataView {
         match self.shown.as_ref().is_some_and(is_shown) {
             true => match self.has_unsaved() {
                 true => self.read_more((window, cx)),
-                false => self.read((self.wanted.clone(), Reach::Again), (window, cx)),
+                false => self.read(
+                    (self.wanted.clone(), Reach::Again(self.reads)),
+                    (window, cx),
+                ),
             },
             false => self.unless_unsaved(
                 |view, window, cx| view.read((view.wanted.clone(), Reach::Start), (window, cx)),
@@ -320,17 +338,24 @@ impl DataView {
 
     /// Follows the connection to where it leads now.
     fn reconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(known) = self.known(cx) else {
+        let Some(saved) = self
+            .services
+            .known
+            .read(cx)
+            .settings(self.connection.writer.id)
+        else {
             return;
         };
-        let (saved, access) = (
-            known.saved.clone(),
-            crate::console::Access::at_first(known.environment),
-        );
+        let access = crate::console::Access::for_grid(&saved.writer);
         if self.whereabouts == Whereabouts::Moved {
             self.forget_places(cx);
+            if !self.connection.is_same_place(&saved) {
+                // The old keys no longer apply, but the writer may still hold the edit.
+                self.after_save = self.after_save.take().map(|_| AfterSave::CheckWriter);
+            }
             (self.connection, self.access) = (saved, access);
             self.whereabouts = Whereabouts::Here;
+            self.suggest_columns(cx);
             self.shown = None;
             self.described = Described::NotKnown;
         }
