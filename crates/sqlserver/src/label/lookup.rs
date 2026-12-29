@@ -18,6 +18,8 @@ const NAMES_AT_ONCE: usize = 1_000;
 /// able to do anything.
 const MAX_DEPTH: usize = 16;
 const MAX_NAMES: usize = 5_000;
+/// The definitions of all of them together. Names beyond that count as able to do anything too.
+const MAX_BYTES: usize = 64 * 1024 * 1024;
 
 /// Asks the server about the names in some statements, and about those inside the views and
 /// functions behind them.
@@ -56,6 +58,20 @@ pub(crate) async fn learn(
     Ok(world)
 }
 
+impl World {
+    /// Counts them if there is.
+    fn has_room_for(&mut self, (answers, most): (&[Option<Found>], usize)) -> bool {
+        let definitions = answers.iter().flatten();
+        let definitions = definitions.filter_map(|found| found.definition.as_ref());
+        let bytes = self.bytes + definitions.map(String::len).sum::<usize>();
+        let has_room = bytes <= most;
+        if has_room {
+            self.bytes = bytes;
+        }
+        has_room
+    }
+}
+
 fn can_be_asked(name: &Name) -> bool {
     !name.is_temporary() && !is_system(name) && name.server.is_none()
 }
@@ -85,7 +101,9 @@ async fn look_up(
             let database = database.as_ref().unwrap_or(&world.database);
             // A tab can have settings, such as `set rowcount 1` or `set showplan_all on`, with
             // which this is no answer. Unknown names count as able to do anything.
-            if let Some(answers) = answers((&rows, asked.len()), database) {
+            if let Some(answers) = answers((&rows, asked.len()), database)
+                && world.has_room_for((&answers, MAX_BYTES))
+            {
                 let names = asked.iter().map(|name| (*name).clone());
                 world.known.extend(names.zip(answers));
             }
@@ -181,4 +199,27 @@ fn found(row: &Row, database: &str) -> Result<Option<Found>, SqlServerError> {
         has_triggers: row.flag(7)?,
         has_cascades: row.flag(8)?,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_definitions_share_one_limit() {
+        let view = |bytes| {
+            Some(Found {
+                sort: Sort::View,
+                path: vec![],
+                definition: Some("a".repeat(bytes)),
+                has_triggers: false,
+                has_cascades: false,
+            })
+        };
+        let mut world = World::default();
+        assert!(world.has_room_for((&[view(4), None, view(2)], 10)));
+        assert!(!world.has_room_for((&[view(5)], 10)));
+        assert!(world.has_room_for((&[view(4)], 10)));
+        assert!(!world.has_room_for((&[view(1)], 10)));
+    }
 }

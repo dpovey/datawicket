@@ -1,7 +1,7 @@
 use datawicket_core::catalog::{CompletionData, CompletionObject, FunctionSignature, ObjectRef};
 
 use super::{
-    describe::{COLUMNS, field, foreign_keys},
+    describe::{COLUMNS, field, foreign_keys, relations_of},
     error::CatalogError,
     object::{about, find, object},
 };
@@ -22,7 +22,7 @@ pub(crate) async fn completion_data(
         None => None,
     };
     let columns = client.rows(about(COLUMNS, ids.as_deref())).await?;
-    let relations = foreign_keys(client, ids.as_deref()).await?;
+    let relations = relations_of(foreign_keys(client, ids.as_deref()).await?);
     let functions = functions(client).await?;
     let own = client.rows(Query::of(SEARCH_PATH)).await?;
     let mut search_path = own

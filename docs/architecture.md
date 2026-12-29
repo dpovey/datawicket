@@ -123,15 +123,15 @@ People and agents take the same path with different gates:
 ### SQL Server
 
 - The driver is `mssql-tds`, Microsoft's own, in Rust. It is asynchronous, reads one row at a time and has every type of the server.
-- A session has the same connections as for Postgres: one for each tab that ran something, and five others at most, for the same purposes. Each call has the same limits of time and memory.
+- A session has the same connections as for Postgres: one for each tab that ran something, and five others at most, for the same purposes. Each call has the same limits of time, and each query in it 64 MiB. All definitions that one lookup reads have 64 MiB together, and names beyond that make the label High.
 - The server has no read-only transaction, so nothing stands behind the label. A read-only run therefore sends only what is a `Read`, begins a transaction before each statement and rolls it back afterwards. It is refused while the tab has a transaction open, because the rollback would end that one. The option `ApplicationIntent=ReadOnly` is passed on, but only changes something on an availability group.
-- T-SQL has no separator between statements, and no parser of the server that we could use. The splitter sends each piece as a batch of its own. It ends a piece at `;`, at a line that says `GO`, and before a keyword that can only start a statement. What shares variables or labels stays together, and so does the body of a procedure. After a statement that failed, the ones that follow still run, as in Microsoft's tools.
+- T-SQL has no separator between statements, and no parser of the server that we could use. The splitter sends each piece as a batch of its own. It ends a piece at `;`, at a line that says `GO`, and before a keyword that can only start a statement. What shares variables or labels stays together, and so does the body of a procedure. A run stops at the first piece that fails. Inside a piece of several statements the server decides, and goes on after most errors.
 - Messages from `print` and `raiserror` arrive when their statement ends, because the driver keeps them until then.
 - The labels of a tab are looked up on its own connection, as for Postgres. A lookup never causes an error, because one could roll back the open transaction. What an unusual setting, such as `set rowcount 1`, does to the answer makes the label High.
 - A connection has one database for good. `use` works in a tab until the tab closes.
 - A server can send the driver to another address, as Azure SQL does with the connection policy `Redirect`. The driver goes there itself, past a tunnel. **Known limit:** through a tunnel, set the policy to `Proxy`.
 - The driver takes no certificate authority. The certificate in the settings of a connection has to be the server's own.
-- Edits run in one transaction. Each one compares all old values, byte for byte, and must change exactly one row.
+- Edits run in one transaction. An update compares the key and the old values of the changed columns, byte for byte, and a delete those of the whole row. Each must change exactly one row.
 
 ### MongoDB
 

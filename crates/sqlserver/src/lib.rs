@@ -6,7 +6,6 @@ mod encode;
 mod engine;
 mod error;
 mod label;
-mod outbox;
 mod preview;
 mod reader;
 mod rows;

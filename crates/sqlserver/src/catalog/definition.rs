@@ -1,7 +1,7 @@
-use datawicket_core::catalog::{ObjectKind, ObjectRef, Relation};
+use datawicket_core::catalog::{ObjectKind, ObjectRef};
 
 use super::{
-    describe::{COLUMNS, constraint, foreign_keys, index, index_columns},
+    describe::{COLUMNS, ForeignKey, constraint, foreign_keys, index, index_columns},
     error::CatalogError,
     object::{about, find},
 };
@@ -54,7 +54,7 @@ async fn table(client: &mut Client, object: &ObjectRef) -> Result<String, Catalo
         }
     }
     let keys = foreign_keys(client, id).await?;
-    let own = keys.iter().filter(|key| key.from == *object);
+    let own = keys.iter().filter(|key| key.relation.from == *object);
     parts.extend(own.map(foreign_key));
     let left_out = about(include_str!("sql/left_out.sql"), id);
     let left_out = client.rows(left_out).await?;
@@ -118,18 +118,29 @@ fn key(columns: &[&Row]) -> Result<Option<String>, CatalogError> {
     )))
 }
 
-fn foreign_key(key: &Relation) -> String {
+fn foreign_key(key: &ForeignKey) -> String {
+    let relation = &key.relation;
     let list = |names: &[String]| {
         let names: Vec<_> = names.iter().map(|name| quoted(name)).collect();
         names.join(", ")
     };
     let definition = format!(
-        "foreign key ({}) references {} ({})",
-        list(&key.from_fields),
-        name(&key.to),
-        list(&key.to_fields)
+        "foreign key ({}) references {} ({}){}{}",
+        list(&relation.from_fields),
+        name(&relation.to),
+        list(&relation.to_fields),
+        action(("delete", &key.on_delete)),
+        action(("update", &key.on_update)),
     );
-    named((&key.name, &definition))
+    named((&relation.name, &definition))
+}
+
+/// Empty for what the server does anyway.
+fn action((change, action): (&str, &str)) -> String {
+    match action {
+        "no action" => String::new(),
+        action => format!(" on {change} {action}"),
+    }
 }
 
 /// Names in here may hold line breaks, and what follows one would no longer be a comment.

@@ -1,7 +1,8 @@
 use datawicket_core::{engine::Limits, value::Value};
 use mssql_tds::error::Error;
 
-use crate::{connection::Client, outbox::row_bytes};
+use crate::connection::Client;
+use datawicket_core::outbox::row_bytes;
 
 const CHUNK_ROWS: usize = 500;
 /// Wide rows are passed on before a batch is full, to bound what waits in the event channel.

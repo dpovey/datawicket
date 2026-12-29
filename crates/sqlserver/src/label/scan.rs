@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use self::made_here::MadeHere;
 use super::words::{
-    AFTER_TABLES, CHANGING, LOCKS, NOT_AN_ALIAS, NOT_IN_A_READ, ONLY_READ, REACH_OUTSIDE,
+    AFTER_TABLES, LOCKS, NOT_AN_ALIAS, NOT_IN_A_READ, ONLY_READ, REACH_OUTSIDE,
     TYPES_WITH_FUNCTIONS, XML_METHODS, is_in,
 };
 use crate::sql::{Kind, Name, NameReader, Token};
@@ -34,8 +34,6 @@ pub(super) enum Finding {
     ReadsFiles,
     Locks,
     TakesFromSequence,
-    /// Gives another answer each time.
-    Changing,
 }
 
 pub(super) const EXECUTE_AS: &str = "execute as";
@@ -189,7 +187,6 @@ impl<'a> Scanner<'a> {
             return used;
         }
         if !is_table {
-            self.changing(&name);
             return used;
         }
         let alias = self.alias(at + used);
@@ -274,8 +271,6 @@ impl<'a> Scanner<'a> {
             Finding::Locks
         } else if word == "next" && self.is(at + 1, "value") && self.is(at + 2, "for") {
             Finding::TakesFromSequence
-        } else if is_in(CHANGING, word) {
-            Finding::Changing
         } else {
             return;
         };
@@ -332,14 +327,7 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    fn changing(&mut self, name: &Name) {
-        if name.schema.is_none() && is_in(CHANGING, &name.name) {
-            self.scan.findings.insert(Finding::Changing);
-        }
-    }
-
     fn call(&mut self, at: usize, name: Name) {
-        self.changing(&name);
         let is_word = self.tokens[at].kind == Kind::Word;
         let is_static = at > 1 && self.is_symbol(at - 1, ':');
         if is_static {

@@ -80,6 +80,7 @@ fn world(source: &str) -> World {
         database: "shop".to_owned(),
         schema: "dbo".to_owned(),
         known: std::collections::HashMap::new(),
+        bytes: 0,
     };
     let mut add = |name: Name| {
         let object = objects.iter().find(|(known, ..)| {

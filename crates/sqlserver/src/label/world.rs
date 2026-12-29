@@ -12,6 +12,8 @@ pub(crate) struct World {
     pub schema: String,
     /// Also the names that nothing was found for.
     pub known: HashMap<Name, Option<Found>>,
+    /// Of the definitions in `known`.
+    pub bytes: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -190,7 +192,7 @@ impl Finding {
                 Certainty::MayDoAnything
             }
             Self::MayBeMethod => Certainty::Unclear,
-            Self::Locks | Self::TakesFromSequence | Self::Changing => Certainty::OnlyReads,
+            Self::Locks | Self::TakesFromSequence => Certainty::OnlyReads,
         }
     }
 }

@@ -37,7 +37,7 @@ impl Run {
         connection: &mut Connection,
     ) -> Result<RunSummary, EngineError> {
         let started = Instant::now();
-        let source = self.request.source.clone();
+        let source = std::mem::take(&mut self.request.source);
         let mut runner = self.runner(connection);
         for (index, statement) in statements(&source).into_iter().enumerate() {
             runner.run((index, Parsed::new(&source, statement))).await?;
@@ -54,7 +54,7 @@ impl Run {
         mut self,
         connection: &mut Connection,
     ) -> Result<Prepared, EngineError> {
-        let source = self.request.source.clone();
+        let source = std::mem::take(&mut self.request.source);
         let mut runner = self.runner(connection);
         let on = Some(runner.connection.id);
         let statements = statements(&source).into_iter();

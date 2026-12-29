@@ -16,6 +16,7 @@ on_each_version!(
     describe,
     indexes_and_constraints,
     definitions,
+    a_foreign_key_keeps_what_it_does,
     completion,
     with_few_rights
 );
@@ -188,6 +189,22 @@ async fn definitions(server: Server) {
     let tax = object((&server, ObjectKind::Function), ["dbo", "tax"]);
     let source = console.session.definition(&tax).await.unwrap().unwrap();
     assert!(source.starts_with("create function tax("), "{source}");
+}
+
+async fn a_foreign_key_keeps_what_it_does(server: Server) {
+    let console = Console::open(&server).await;
+    let made = "create table lists (id int primary key); create table items (id int primary key, \
+                list_id int references lists on delete cascade on update set null)";
+    console.setup(made).await;
+    let items = table(&server, "items");
+    let source = console.session.definition(&items).await.unwrap().unwrap();
+    console.setup("drop table items").await;
+    console.setup(&source).await;
+    let change = "insert lists values (1), (2); insert items values (1, 1), (2, 2); \
+                  delete lists where id = 1; update lists set id = 3 where id = 2";
+    console.setup(change).await;
+    let left = console.rows("select id, list_id from items").await;
+    assert_eq!(left, [[Value::Int32(2), Value::Null]]);
 }
 
 async fn completion(server: Server) {

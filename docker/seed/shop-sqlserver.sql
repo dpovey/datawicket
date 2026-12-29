@@ -1,12 +1,13 @@
 set nocount on;
 set xact_abort on;
 go
-create database shop;
+if db_id('shop_unfinished') is not null drop database shop_unfinished;
+create database shop_unfinished;
 go
-alter database shop set recovery simple;
-create login shop with password = 'shop', check_policy = off;
+alter database shop_unfinished set recovery simple;
+if suser_id('shop') is null create login shop with password = 'shop', check_policy = off;
 go
-use shop;
+use shop_unfinished;
 go
 create user shop for login shop;
 alter role db_owner add member shop;
@@ -113,4 +114,9 @@ select o.id, p.id, 1 + (o.id + item.value) % 4, p.price
 from orders o
 cross apply generate_series(1, 1 + cast(o.id % 3 as int)) item
 join products p on p.id = 1 + (o.id * 7 + item.value * 13) % 60;
+go
+
+use master;
+go
+alter database shop_unfinished modify name = shop;
 go

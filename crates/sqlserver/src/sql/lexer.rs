@@ -1,7 +1,6 @@
 use std::ops::Range;
 
-/// Where the server ends one token and starts the next, for every character there is. Checked by
-/// `integration::lexer` against real servers.
+/// `integration::statements` compares where statements end with real servers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
     /// A keyword or a name without quotes.

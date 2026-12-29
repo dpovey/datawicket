@@ -24,8 +24,7 @@ impl Scanner<'_> {
 
     /// `with a as (…), b (c) as (…)`
     fn names_made_by(&mut self, with: usize) {
-        let end = (with..self.tokens.len()).find(|at| self.is_symbol(*at, ';'));
-        let end = end.unwrap_or(self.tokens.len());
+        let mut end = None;
         let mut at = with;
         loop {
             let defined_at = at + 1;
@@ -39,6 +38,8 @@ impl Scanner<'_> {
             if !self.is(at, "as") || !self.is_symbol(at + 1, '(') {
                 return;
             }
+            // Not before there is such a name, because `with (nolock)` can be there many times.
+            let end = *end.get_or_insert_with(|| self.end_of_statement(at));
             self.made_here.push(MadeHere {
                 name: name.name.to_lowercase(),
                 defined_at,
@@ -49,6 +50,11 @@ impl Scanner<'_> {
                 return;
             }
         }
+    }
+
+    fn end_of_statement(&self, start: usize) -> usize {
+        let end = (start..self.tokens.len()).find(|at| self.is_symbol(*at, ';'));
+        end.unwrap_or(self.tokens.len())
     }
 
     pub(super) fn is_made_here(&self, at: usize, name: &Name) -> bool {

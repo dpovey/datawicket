@@ -28,12 +28,12 @@ use crate::{
     edits,
     error::{SqlServerError, during_own_query},
     label::{Parsed, learn},
-    outbox::{Channel, Outbox},
     preview,
     shared::Shared,
     sql::statements,
     tab::{Purpose, Tab},
 };
+use datawicket_core::outbox::{Channel, Outbox};
 
 /// For looking up the names in a source.
 const LABEL_TIMEOUT: Duration = Duration::from_secs(10);

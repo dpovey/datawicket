@@ -19,6 +19,8 @@ use crate::{
 pub(super) const COLUMNS: &str = include_str!("sql/columns.sql");
 /// Nearly every index is one, so that it says nothing.
 const USUAL_KIND: &str = "nonclustered";
+/// What the server says to a user without the right to see its state.
+const NOT_ALLOWED: [u32; 4] = [229, 262, 297, 300];
 
 pub(crate) async fn describe(
     client: &mut Client,
@@ -45,7 +47,7 @@ pub(crate) async fn describe(
         },
         fields: columns.iter().map(field).collect::<Result<_, _>>()?,
         indexes: Some(indexes),
-        relations: foreign_keys(client, id).await?,
+        relations: relations_of(foreign_keys(client, id).await?),
         constraints: constraints
             .iter()
             .map(constraint)
@@ -95,7 +97,13 @@ async fn usage(
     let query = about(include_str!("sql/index_usage.sql"), ids);
     let rows = match client.rows(query).await {
         Ok(rows) => rows,
-        Err(error) if error.number().is_some() => return Ok(None),
+        Err(error)
+            if error
+                .number()
+                .is_some_and(|code| NOT_ALLOWED.contains(&code)) =>
+        {
+            return Ok(None);
+        }
         Err(error) => return Err(error.into()),
     };
     let scans = rows.iter().map(|row| {
@@ -196,10 +204,17 @@ pub(super) fn index((object, columns): (&ObjectRef, &[&Row])) -> Result<Index, C
     })
 }
 
+/// The actions are as in SQL, such as `no action`.
+pub(super) struct ForeignKey {
+    pub relation: Relation,
+    pub on_delete: String,
+    pub on_update: String,
+}
+
 pub(super) async fn foreign_keys(
     client: &mut Client,
     ids: Option<&[i64]>,
-) -> Result<Vec<Relation>, CatalogError> {
+) -> Result<Vec<ForeignKey>, CatalogError> {
     let query = about(include_str!("sql/foreign_keys.sql"), ids);
     let rows = client.rows(query).await?;
     let with_ids = rows.iter().map(|row| Ok((row.integer(0)?, row)));
@@ -208,7 +223,11 @@ pub(super) async fn foreign_keys(
     keys.map(foreign_key).collect()
 }
 
-fn foreign_key(columns: &[(i64, &Row)]) -> Result<Relation, CatalogError> {
+pub(super) fn relations_of(keys: Vec<ForeignKey>) -> Vec<Relation> {
+    keys.into_iter().map(|key| key.relation).collect()
+}
+
+fn foreign_key(columns: &[(i64, &Row)]) -> Result<ForeignKey, CatalogError> {
     let row = columns[0].1;
     let table = |schema, name| -> Result<_, CatalogError> {
         Ok(ObjectRef {
@@ -220,13 +239,20 @@ fn foreign_key(columns: &[(i64, &Row)]) -> Result<Relation, CatalogError> {
         let fields = columns.iter().map(|(_, row)| row.text(place));
         fields.collect::<Result<Vec<_>, _>>()
     };
-    Ok(Relation {
+    let relation = Relation {
         name: row.text(2)?,
         source: RelationSource::Declared,
         from: table(3, 4)?,
         from_fields: fields(5)?,
         to: table(6, 7)?,
         to_fields: fields(8)?,
+    };
+    // As in `SET_NULL`
+    let action = |place| Ok::<_, CatalogError>(row.text(place)?.replace('_', " ").to_lowercase());
+    Ok(ForeignKey {
+        relation,
+        on_delete: action(9)?,
+        on_update: action(10)?,
     })
 }
 
