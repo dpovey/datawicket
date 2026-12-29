@@ -129,13 +129,18 @@ impl World {
             })
     }
 
-    /// Also looks inside the views and functions that a query uses.
-    pub(super) fn effects(&self, scan: &Scan) -> Effects {
+    /// Also looks inside the views and functions that a statement uses, and inside the views that
+    /// it changes.
+    pub(super) fn effects(&self, (scan, changed): (&Scan, &[Name])) -> Effects {
         let mut functions = scan.functions.iter();
         if functions.any(|name| self.is_unknown_function((name, std::slice::from_ref(name)))) {
             return Effects::of(Certainty::MayDoAnything);
         }
-        self.effects_of(scan, &mut BTreeSet::new())
+        let mut seen = BTreeSet::new();
+        let used = self.effects_of(scan, &mut seen);
+        changed.iter().fold(used, |effects, name| {
+            effects.and(self.effects_of_name((name, Use::Read), &mut seen))
+        })
     }
 
     /// One that comes with the server, but that nobody here has heard of. Others need a schema,
@@ -207,7 +212,7 @@ impl World {
         }
         let is_query = |name: &Name| {
             let places = found.seen_from_here(name);
-            scan.maybe_queries.contains(name)
+            scan.maybe_not_there.contains(name)
                 && places
                     .iter()
                     .all(|place| matches!(self.known.get(place), Some(None)))

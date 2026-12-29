@@ -282,6 +282,14 @@ mod tests {
         };
         assert!(changed.is_changing);
         assert_eq!(changed.assignments[0].1, Cell::Changing("dbo.len(note)"));
+        // A preview runs as another user after `execute as`.
+        for user in ["user", "current_user", "session_user", "system_user"] {
+            let source = format!("delete orders where note = {user}");
+            let Some(Shape::ChangedRows(changed)) = Shape::of(&source) else {
+                panic!("a delete from one table");
+            };
+            assert!(changed.is_changing, "{user}");
+        }
     }
 
     #[test]

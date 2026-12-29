@@ -172,6 +172,8 @@ async fn counts_that_may_be_wrong(server: Server) {
         preview((&console, delete)).await.matched,
         Matched::Estimate(0)
     );
+    console.session.close_tab(console.tab).await;
+    assert_eq!(preview((&console, delete)).await.matched, Matched::Exact(0));
 }
 
 async fn what_nobody_can_tell(server: Server) {

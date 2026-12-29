@@ -18,11 +18,22 @@ pub(crate) struct Statement {
 /// Splitting in the wrong place is an error of the server's, not a wrong label: every piece is
 /// labelled from its own text, and that is all that is sent.
 pub(crate) fn statements(source: &str) -> Vec<Statement> {
+    split(source, |batch| batch.pieces())
+}
+
+/// Where someone can pick one statement out of the source. One that asks about the statement
+/// before it is still one of its own, because picking it must not run the one before.
+pub(crate) fn places(source: &str) -> Vec<Range<usize>> {
+    let statements = split(source, |batch| batch.statements()).into_iter();
+    statements.map(|statement| statement.range).collect()
+}
+
+fn split(source: &str, read: for<'a> fn(&'a Batch<'a>) -> Vec<Statement>) -> Vec<Statement> {
     let tokens = tokens(source);
     let batches = tokens.split(|token| is_separator(source, token));
     batches
         .filter(|batch| !batch.is_empty())
-        .flat_map(|batch| Batch { source, batch }.pieces())
+        .flat_map(|batch| read(&Batch { source, batch }))
         .collect()
 }
 
@@ -73,12 +84,24 @@ impl Batch<'_> {
     /// Whether it asks about the statement before, which the server only knows within a batch.
     /// The questions that labels need would also come in between.
     fn looks_back(&self) -> bool {
-        self.batch.iter().any(|token| {
-            let words = ["scope_identity", "rowcount_big", "@@rowcount", "@@error"];
-            matches!(token.kind, Kind::Word | Kind::Variable)
-                && words
-                    .iter()
-                    .any(|word| token.text(self.source).eq_ignore_ascii_case(word))
+        self.batch.iter().enumerate().any(|(at, token)| {
+            let is_any = |words: &[&str]| {
+                let text = token.text(self.source);
+                words.iter().any(|word| text.eq_ignore_ascii_case(word))
+            };
+            let next = self.batch.get(at + 1);
+            match token.kind {
+                Kind::Variable => is_any(&["@@rowcount", "@@error"]),
+                Kind::Word if next.is_some_and(|next| next.is_symbol('(')) => {
+                    is_any(&["scope_identity", "rowcount_big"])
+                }
+                Kind::Word
+                | Kind::Quoted
+                | Kind::Text
+                | Kind::Number
+                | Kind::Symbol(_)
+                | Kind::Unknown => false,
+            }
         })
     }
 
@@ -174,6 +197,11 @@ impl Batch<'_> {
         let mut depth = 0_usize;
         for at in start..self.batch.len() {
             let token = &self.batch[at];
+            // `with a as (…) (select …)`
+            let follows = depth == 0 && at > start && self.batch[at - 1].is_symbol(')');
+            if follows && verb == Verb::With && token.is_symbol('(') {
+                verb = Verb::Select;
+            }
             if token.is_symbol('(') {
                 depth += 1;
             } else if token.is_symbol(')') {
@@ -310,6 +338,10 @@ mod tests {
             &["with a as (select 1 x) select * from a", "delete t"],
         ),
         (
+            "with a (b) as (select 1 x) (select * from a) select 2",
+            &["with a (b) as (select 1 x) (select * from a)", "select 2"],
+        ),
+        (
             "insert into t (a) select 1 select 2",
             &["insert into t (a) select 1", "select 2"],
         ),
@@ -373,6 +405,18 @@ mod tests {
         for (source, expected) in PIECES {
             assert_eq!(split(source), *expected, "{source}");
         }
+    }
+
+    #[test]
+    fn picking_a_statement_leaves_out_the_one_before() {
+        let source = "select 1; delete t; select @@rowcount";
+        assert_eq!(split(source), [source]);
+        let places: Vec<_> = places(source).into_iter().map(|it| &source[it]).collect();
+        assert_eq!(places, ["select 1", "delete t", "select @@rowcount"]);
+        assert_eq!(
+            split("select 1 scope_identity; delete t"),
+            ["select 1 scope_identity", "delete t"]
+        );
     }
 
     #[test]

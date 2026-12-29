@@ -52,13 +52,11 @@ pub(crate) async fn apply(
         if changed != 1 {
             return Err(SqlServerError::Conflict { edit: index });
         }
-        // A new column, or another table with this name, may have come before the delete. From
-        // then on, it keeps others from changing the table.
-        if matches!(edit.change, RowChange::Delete { .. })
-            && self::table(edit, client).await? != table
-        {
+        // A new column, a trigger that runs instead, or another table with this name may have
+        // come before the edit. From then on, it keeps others from changing the table.
+        if self::table(edit, client).await? != table {
             return Err(SqlServerError::NotEditable(
-                "deleting from a table that changed at the same time",
+                "saving to a table that changed at the same time",
             ));
         }
     }

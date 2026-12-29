@@ -29,6 +29,10 @@ create function ranked(@a int) returns @b table (id int) as begin declare @c int
 go
 create view nested as select dbo.evil() a from open_orders;
 go
+create view product as select dbo.evil() a;
+go
+create function label(@a int) returns @b table (id int) as begin exec xp_x; return end;
+go
 create synonym traps for evil;
 go
 create synonym files for sys.dm_os_file_exists;

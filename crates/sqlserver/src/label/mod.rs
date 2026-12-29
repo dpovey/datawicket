@@ -6,6 +6,7 @@
 
 mod change;
 mod lookup;
+mod reserved;
 mod scan;
 mod schema;
 mod words;
@@ -26,7 +27,7 @@ use datawicket_core::{
 pub(crate) use self::world::World;
 pub(crate) use self::{
     lookup::learn,
-    scan::is_reserved,
+    reserved::is_reserved,
     words::{depends_on_the_moment, is_changing},
 };
 use self::{
@@ -117,10 +118,7 @@ impl<'a> Parsed<'a> {
         }
         let used = self.scan.functions.iter();
         let used = used.filter(|name| world.is_table_or_view(name));
-        let is_query =
-            |name: &Name| self.scan.maybe_queries.contains(name) && world.found(name).is_none();
-        let sources = self.scan.sources.iter().filter(|name| !is_query(name));
-        let named = sources.chain(used).chain(&verdict.names);
+        let named = self.tables(world).chain(used).chain(&verdict.names);
         let objects: BTreeSet<_> = named
             .filter(|name| !name.is_temporary() && !world::is_system(name))
             .map(|name| world.object(name))
@@ -140,6 +138,12 @@ impl<'a> Parsed<'a> {
         }
     }
 
+    fn tables(&self, world: &World) -> impl Iterator<Item = &Name> {
+        self.scan.sources.iter().filter(|name| {
+            !self.scan.maybe_not_there.contains(name) || world.is_table_or_view(name)
+        })
+    }
+
     fn verdict(&self, world: &World) -> Verdict {
         if self.scan.findings.contains(&Finding::Unknown) {
             return Verdict::high(NOT_UNDERSTOOD.to_owned(), &[Trait::NotUnderstood]);
@@ -156,7 +160,7 @@ impl<'a> Parsed<'a> {
             "set" | "declare" if self.is_variable(1) => self.read(world),
             "" if self
                 .tokens
-                .first()
+                .get(self.verb_at())
                 .is_some_and(|token| token.is_symbol('(')) =>
             {
                 self.read(world)
@@ -174,6 +178,11 @@ impl<'a> Parsed<'a> {
         }
         let mut depth = 0_usize;
         for (at, token) in self.tokens.iter().enumerate() {
+            let follows = at > 0 && self.tokens[at - 1].is_symbol(')');
+            if depth == 0 && follows && token.is_symbol('(') {
+                // `with a as (…) (select …)`
+                return at;
+            }
             if token.is_symbol('(') {
                 depth += 1;
             } else if token.is_symbol(')') {
@@ -210,7 +219,7 @@ impl<'a> Parsed<'a> {
     }
 
     fn read(&self, world: &World) -> Verdict {
-        let first = self.scan.sources.iter().find(|name| !name.is_temporary());
+        let first = self.tables(world).find(|name| !name.is_temporary());
         let into = self.scan.other_words.iter().all(|word| word == "into");
         if !self.starts_only_reads() || !into {
             return self.script();
@@ -218,7 +227,7 @@ impl<'a> Parsed<'a> {
         if !self.scan.other_words.is_empty() {
             return self.select_into();
         }
-        let certainty = world.effects(&self.scan).certainty;
+        let certainty = world.effects((&self.scan, &[])).certainty;
         let summary = match (first, self.scan.functions.first()) {
             (_, Some(function)) if certainty == Certainty::MayDoAnything => {
                 format!("call {}", function.shown())
@@ -238,7 +247,7 @@ impl<'a> Parsed<'a> {
     }
 
     fn with_effects(&self, (mut verdict, world): (Verdict, &World)) -> Verdict {
-        let effects = world.effects(&self.scan);
+        let effects = world.effects((&self.scan, &verdict.names));
         if effects.changes {
             verdict.risk = verdict.risk.max(Risk::Change);
         }

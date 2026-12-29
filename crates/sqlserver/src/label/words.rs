@@ -540,9 +540,12 @@ pub(super) const SYSTEM_ONLY_READ: &[&str] = &[
     "fn_virtualfilestats",
 ];
 
-/// Whether it gives another answer each time.
+/// Keywords for whoever runs the statement.
+const USERS: &[&str] = &["current_user", "session_user", "system_user", "user"];
+
+/// Whether it gives another answer each time, or on a connection of another user.
 pub(crate) fn is_changing(word: &str) -> bool {
-    is_in(CHANGING, word)
+    is_in(CHANGING, word) || is_in(USERS, word)
 }
 
 /// Whether a function, on another connection or at another moment, can give another answer. True

@@ -6,4 +6,4 @@ mod split;
 
 pub(crate) use lexer::{Kind, Token, tokens};
 pub(crate) use name::{Name, NameReader, quoted, quoted_if_needed, text_literal};
-pub(crate) use split::{Statement, end_of_statement, statements};
+pub(crate) use split::{Statement, end_of_statement, places, statements};

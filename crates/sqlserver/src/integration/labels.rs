@@ -86,6 +86,7 @@ async fn names_made_by_with(server: Server) {
         .await;
     for (source, expected) in [
         ("with orders as (select 1 id) select id from orders", 1),
+        ("with orders as (select 1 id) select id from .orders", 7),
         (
             "with a as (select id from orders), orders as (select 1 id) select id from a",
             7,

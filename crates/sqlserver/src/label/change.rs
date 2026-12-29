@@ -4,12 +4,13 @@ use datawicket_core::operation::{Risk, Trait};
 
 use super::{
     Parsed, Verdict,
-    words::{CHANGING, NOT_AN_ALIAS, NOT_IN_A_READ, is_in, is_other_case},
+    reserved::is_reserved,
+    words::{CHANGING, NOT_IN_A_READ, is_in, is_other_case},
     world::World,
 };
 use crate::sql::{Kind, Name, NameReader, Token};
 
-/// The table that a statement changes, and the tokens that name it.
+/// The table that a statement changes, and the tokens that name it, with `into` or `from`.
 pub(super) fn target((source, tokens): (&str, &[Token])) -> Option<(Name, Range<usize>)> {
     let is = |at: usize, word: &str| {
         let token = tokens.get(at);
@@ -24,6 +25,7 @@ pub(super) fn target((source, tokens): (&str, &[Token])) -> Option<(Name, Range<
         at += 1;
         at += usize::from(is(at, "percent"));
     }
+    let start = at;
     if is(at, "into") || is(at, "from") {
         at += 1;
     }
@@ -43,7 +45,7 @@ pub(super) fn target((source, tokens): (&str, &[Token])) -> Option<(Name, Range<
     // `update openquery(…)`. Only `insert` has names in parentheses here.
     let is_function = is_called && !is(verb, "insert") && !is_hint((source, tokens, place.end));
     let reaches_outside = is_in(super::words::REACH_OUTSIDE, &name.name);
-    (!is_function && !reaches_outside).then_some((name, place))
+    (!is_function && !reaches_outside).then_some((name, start..place.end))
 }
 
 /// `delete orders with (rowlock)` has `with`, so this is only the old way to write it.
@@ -89,7 +91,7 @@ impl Parsed<'_> {
         let Changed {
             mut tables,
             is_certain,
-        } = self.changed((target, world));
+        } = self.changed((verb, target, world));
         let mut traits = BTreeSet::new();
         let has_side_effects = |table| world.has_side_effects(table, verb);
         let mut filled = self.scan.filled.iter();
@@ -123,19 +125,21 @@ impl Parsed<'_> {
     }
 
     /// Finds the table in `update o set … from orders o`.
-    fn changed(&self, (target, world): (&Name, &World)) -> Changed {
+    fn changed(&self, (verb, target, world): (&str, &Name, &World)) -> Changed {
+        // The others change only what they name themselves.
+        let has_aliases = target.is_plain() && matches!(verb, "update" | "delete");
         let aliases = || {
             let aliases = self.scan.aliases.iter();
-            aliases.filter(|_| target.is_plain())
+            aliases.filter(|_| has_aliases)
         };
         if let Some((_, table)) = aliases().find(|(alias, _)| *alias == target.name) {
-            return self.table_or_query((table, world));
+            return self.table_or_query((verb, table, world));
         }
         let mut similar = aliases().filter(|(alias, _)| is_other_case((alias, &target.name)));
         let Some((_, table)) = similar.next() else {
-            return self.table_or_query((target, world));
+            return self.table_or_query((verb, target, world));
         };
-        let mut changed = self.table_or_query((table, world));
+        let mut changed = self.table_or_query((verb, table, world));
         // Only the server knows whether that is another name to this database.
         if world.found(target).is_some() {
             changed.tables.push(target.clone());
@@ -144,13 +148,13 @@ impl Parsed<'_> {
         changed
     }
 
-    fn table_or_query(&self, (name, world): (&Name, &World)) -> Changed {
-        let queries = &self.scan.queries;
-        let is_query = name.is_plain() && queries.contains(&name.name);
-        let may_be_query = name.is_plain()
-            && queries
-                .iter()
-                .any(|query| is_other_case((query, &name.name)));
+    fn table_or_query(&self, (verb, name, world): (&str, &Name, &World)) -> Changed {
+        let in_from = self.scan.queries_in_from.iter();
+        let in_from = in_from.filter(|_| matches!(verb, "update" | "delete"));
+        let queries = self.scan.queries.iter().chain(in_from);
+        let mut queries = queries.filter(|_| name.is_plain());
+        let is_query = queries.clone().any(|query| *query == name.name);
+        let may_be_query = queries.any(|query| is_other_case((query, &name.name)));
         let is_table = !is_query && (!may_be_query || world.found(name).is_some());
         Changed {
             tables: is_table.then(|| name.clone()).into_iter().collect(),
@@ -183,7 +187,7 @@ impl Parsed<'_> {
 
     fn has_filter(&self, verb: &str) -> bool {
         let filter = match verb {
-            "merge" => self.clause(("on", "when")),
+            "merge" => self.merge_condition(),
             _ => self.clause(("where", "option")),
         };
         let mut others = (0..self.tokens.len()).filter(|at| {
@@ -197,22 +201,36 @@ impl Parsed<'_> {
         filter.is_some_and(|filter| self.names_a_column(filter)) && others.all(is_filtered)
     }
 
+    /// The joins of the source have an `on` too, but before it.
+    fn merge_condition(&self) -> Option<Range<usize>> {
+        let words = self.words_outside();
+        let when = words.clone().find(|(_, word)| word == "when")?.0;
+        let on = words
+            .filter(|(at, word)| *at < when && word == "on")
+            .last()?;
+        Some(on.0 + 1..when)
+    }
+
     /// From one keyword to another one, outside of parentheses.
-    pub(crate) fn clause(&self, (start, end): (&str, &str)) -> Option<Range<usize>> {
+    fn clause(&self, (start, end): (&str, &str)) -> Option<Range<usize>> {
+        let mut words = self.words_outside();
+        let from = words.find(|(_, word)| word == start)?.0 + 1;
+        let end = words.find(|(_, word)| word == end);
+        Some(from..end.map_or(self.tokens.len(), |(at, _)| at))
+    }
+
+    /// The words that no parentheses are around, in lower case.
+    fn words_outside(&self) -> impl Iterator<Item = (usize, String)> + Clone {
         let mut depth = 0_usize;
-        let mut from = None;
-        for (at, token) in self.tokens.iter().enumerate() {
+        let tokens = self.tokens.iter().enumerate();
+        tokens.filter_map(move |(at, token)| {
             if token.is_symbol('(') {
                 depth += 1;
             } else if token.is_symbol(')') {
                 depth = depth.saturating_sub(1);
-            } else if depth == 0 && from.is_none() && token.is(self.source, start) {
-                from = Some(at + 1);
-            } else if depth == 0 && from.is_some() && token.is(self.source, end) {
-                return Some(from?..at);
             }
-        }
-        Some(from?..self.tokens.len())
+            (depth == 0 && token.kind == Kind::Word).then(|| (at, self.word(at)))
+        })
     }
 
     /// Also a collation.
@@ -224,7 +242,12 @@ impl Parsed<'_> {
             && before
                 .checked_sub(1)
                 .is_some_and(|function| is_in(FIRST_IS_NO_VALUE, &self.word(function)));
-        is_first || matches!(&*self.word(before), "as" | "collate")
+        // `cast(a as sys.int)`
+        let is_part = self.tokens[before].is_symbol('.')
+            && before
+                .checked_sub(1)
+                .is_some_and(|schema| self.is_type_or_unit(schema));
+        is_first || is_part || matches!(&*self.word(before), "as" | "collate" | "national")
     }
 
     /// `where 1 = 1` leaves nothing out.
@@ -236,13 +259,12 @@ impl Parsed<'_> {
                 .get(at + 1)
                 .is_some_and(|next| next.is_symbol('('));
             match token.kind {
-                Kind::Quoted => !is_called,
+                Kind::Quoted => !is_called && !self.is_type_or_unit(at),
                 Kind::Word => {
                     let word = token.text(self.source);
                     !is_called
                         && !self.is_type_or_unit(at)
-                        && !is_in(NOT_COLUMNS, word)
-                        && !is_in(NOT_AN_ALIAS, word)
+                        && !is_reserved(word)
                         && !is_in(CHANGING, word)
                 }
                 Kind::Variable | Kind::Text | Kind::Number | Kind::Symbol(_) | Kind::Unknown => {
@@ -271,11 +293,4 @@ const FIRST_IS_NO_VALUE: &[&str] = &[
     "datepart",
     "datetrunc",
     "try_convert",
-];
-
-/// Keywords of a condition.
-const NOT_COLUMNS: &[&str] = &[
-    "all", "and", "any", "as", "between", "case", "collate", "distinct", "else", "end", "escape",
-    "exists", "from", "in", "is", "like", "not", "null", "or", "select", "some", "then", "when",
-    "where",
 ];

@@ -1,7 +1,7 @@
 use datawicket_core::catalog::{ObjectKind, ObjectRef};
 
 use super::{
-    describe::{COLUMNS, ForeignKey, constraint, foreign_keys, index, index_columns},
+    describe::{COLUMNS, ForeignKey, constraint, duplicates, foreign_keys, index, index_columns},
     error::CatalogError,
     object::{about, find},
 };
@@ -117,9 +117,10 @@ fn key(columns: &[&Row]) -> Result<Option<String>, CatalogError> {
     });
     let names = names.collect::<Result<Vec<_>, CatalogError>>()?;
     Ok(Some(format!(
-        "{kind} {} ({})",
+        "{kind} {} ({}){}",
         first.text(2)?,
-        names.join(", ")
+        names.join(", "),
+        duplicates(first)?,
     )))
 }
 

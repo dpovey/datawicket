@@ -259,8 +259,10 @@ async fn a_lookup_that_takes_too_long(server: Server) {
     let mut request = console.request("select * from orders");
     request.limits.time = std::time::Duration::from_millis(500);
     let outcome = console.run_request(request).await;
-    assert_eq!(outcome.result, Err(EngineError::Lost));
+    // `Lost` would end the whole session, and with it the transactions of other tabs.
+    assert!(matches!(outcome.result, Err(EngineError::Unsupported(_))));
     assert_eq!(console.value("select @@trancount").await, Value::Int32(0));
+    assert_eq!(theirs.value("select @@trancount").await, Value::Int32(1));
 }
 
 /// Under `xact_abort`, a cancelled read takes the transaction with it.

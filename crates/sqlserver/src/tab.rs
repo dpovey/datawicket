@@ -20,6 +20,8 @@ pub(crate) struct Tab {
     closed: CancellationToken,
     end: DropGuard,
     task: JoinHandle<()>,
+    /// It may read a filter in another way than a preview does, which has its own connection.
+    pub has_own_settings: bool,
 }
 
 struct Turn {
@@ -53,6 +55,7 @@ impl Tab {
             end: closed.clone().drop_guard(),
             closed,
             task: tokio::spawn(worker.serve(waiting)),
+            has_own_settings: false,
         }
     }
 

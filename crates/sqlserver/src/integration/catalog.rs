@@ -16,6 +16,7 @@ on_each_version!(
     describe,
     indexes_and_constraints,
     definitions,
+    a_key_that_drops_duplicates,
     a_foreign_key_keeps_what_it_does,
     an_identity_can_be_very_large,
     what_is_off_is_said,
@@ -191,6 +192,24 @@ async fn definitions(server: Server) {
     let tax = object((&server, ObjectKind::Function), ["dbo", "tax"]);
     let source = console.session.definition(&tax).await.unwrap().unwrap();
     assert!(source.starts_with("create function tax("), "{source}");
+}
+
+async fn a_key_that_drops_duplicates(server: Server) {
+    let console = Console::open(&server).await;
+    let made = "create table seen (id int primary key with (ignore_dup_key = on), code int); \
+                create unique index codes on seen (code) with (ignore_dup_key = on)";
+    console.setup(made).await;
+    let seen = table(&server, "seen");
+    let source = console.session.definition(&seen).await.unwrap().unwrap();
+    console.setup("drop table seen").await;
+    console.setup(&source).await;
+    console
+        .setup("insert seen values (1, 1), (1, 2), (3, 1), (4, 4)")
+        .await;
+    assert_eq!(
+        console.value("select count(*) from seen").await,
+        Value::Int32(2)
+    );
 }
 
 async fn an_identity_can_be_very_large(server: Server) {

@@ -8,7 +8,8 @@ select i.index_id, i.name, lower(i.type_desc), i.is_unique, i.is_primary_key, i.
         where p.object_id = i.object_id and p.index_id = i.index_id
     ),
     i.is_unique_constraint,
-    c.is_nullable
+    c.is_nullable,
+    i.ignore_dup_key
 from sys.indexes i
 join sys.index_columns ic on ic.object_id = i.object_id and ic.index_id = i.index_id
 join sys.columns c on c.object_id = ic.object_id and c.column_id = ic.column_id

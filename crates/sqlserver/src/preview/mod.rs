@@ -17,7 +17,7 @@ use crate::{
     connection::{Answer, Client, Query},
     error::{SqlServerError, during_own_query},
     label::label_one,
-    sql::{Name, tokens},
+    sql::{Kind, Name, Token, tokens},
     table::{Sort, Table},
 };
 
@@ -70,8 +70,27 @@ const SETTINGS: &[&str] = &[
 
 pub(crate) fn may_change_settings(source: &str) -> bool {
     let tokens = tokens(source);
-    let has = |word: &str| tokens.iter().any(|token| token.is(source, word));
-    has("set") && SETTINGS.iter().any(|setting| has(setting))
+    let mut places = tokens.iter().enumerate();
+    places.any(|(at, token)| {
+        let after = tokens.get(at + 1..).unwrap_or_default();
+        token.is(source, "set") && names_a_setting((source, after))
+    })
+}
+
+/// `ansi_nulls, ansi_padding on`, but not `language = 'en'`, which sets a column.
+fn names_a_setting((source, after): (&str, &[Token])) -> bool {
+    let is_setting = |token: &Token| SETTINGS.iter().any(|name| token.is(source, name));
+    let mut is_named = false;
+    for listed in after.chunks(2) {
+        let [name, next] = listed else {
+            return false;
+        };
+        is_named |= is_setting(name);
+        if !next.is_symbol(',') {
+            return is_named && !matches!(next.kind, Kind::Symbol(_));
+        }
+    }
+    false
 }
 
 pub(crate) fn with_other_settings(preview: Preview) -> Preview {
@@ -184,6 +203,32 @@ impl Cell<'_> {
         Value::Tagged {
             type_name: EXPRESSION.to_owned(),
             text,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::may_change_settings;
+
+    #[test]
+    fn only_a_setting_of_the_connection_counts() {
+        for source in [
+            "set rowcount 1",
+            "select 1 SET ANSI_NULLS OFF",
+            "set nocount, ansi_nulls on",
+            "set language us_english",
+        ] {
+            assert!(may_change_settings(source), "{source}");
+        }
+        for source in [
+            "update t set language = 'en'",
+            "update t set rowcount += 1, language = 'en'",
+            "set nocount on",
+            "select language from t",
+            "set",
+        ] {
+            assert!(!may_change_settings(source), "{source}");
         }
     }
 }

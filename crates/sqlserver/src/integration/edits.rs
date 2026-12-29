@@ -1,10 +1,11 @@
 use std::{sync::Arc, time::Duration};
 
+use async_trait::async_trait;
 use datawicket_core::{
     catalog::{ObjectKind, ObjectRef},
     edit::{FieldChange, RowChange, RowEdit},
-    engine::{EditRequest, EngineError, Refusal},
-    operation::Risk,
+    engine::{EditRequest, EngineError, Gate, Refusal},
+    operation::{Operation, Risk},
     value::Value,
 };
 use tokio::time::timeout;
@@ -23,6 +24,7 @@ on_each_version!(
     values_that_are_only_nearly_equal,
     rows_without_a_key,
     triggers,
+    a_trigger_that_comes_while_someone_decides,
     values_of_any_type,
     the_same_moment_elsewhere,
     values_the_column_refuses,
@@ -257,6 +259,48 @@ async fn triggers(server: Server) {
         console.statuses().await,
         [text("closed"), text("open"), text("open")]
     );
+}
+
+/// Changes the server while the question is open.
+struct Meanwhile {
+    console: Console,
+    source: &'static str,
+}
+
+#[async_trait]
+impl Gate for Meanwhile {
+    async fn admit(&self, _operation: &Operation) -> Result<(), Refusal> {
+        self.console.setup(self.source).await;
+        Ok(())
+    }
+}
+
+async fn a_trigger_that_comes_while_someone_decides(server: Server) {
+    let console = Console::open(&server).await;
+    console.setup(ORDERS).await;
+    let new = insert(table(&server, "orders"), &[("id", Value::Int32(4))]);
+    for (event, edit) in [
+        ("update", close((&server, 1))),
+        ("insert", new),
+        ("delete", delete_open((&server, 2))),
+    ] {
+        let trigger = "create or alter trigger watch on orders instead of";
+        console
+            .setup(&format!(
+                "{trigger} {event} as return;\ngo\ndisable trigger watch on orders"
+            ))
+            .await;
+        let gate = Meanwhile {
+            console: Console::open(&server).await,
+            source: "enable trigger watch on orders",
+        };
+        let request = EditRequest {
+            edits: vec![edit],
+            gate: Arc::new(gate),
+        };
+        let saved = console.session.apply_edits(request).await;
+        assert!(is_unsupported(&saved), "{event}: {saved:?}");
+    }
 }
 
 async fn values_of_any_type(server: Server) {

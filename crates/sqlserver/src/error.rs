@@ -25,6 +25,12 @@ pub(crate) enum SqlServerError {
     StopUnconfirmed(Stop),
     #[error("the connection was lost")]
     Lost,
+    /// Only the connection of one tab goes. The others keep theirs.
+    #[error(
+        "looking up the names in this statement took too long, so this tab gets a new server \
+         connection. An open transaction and temporary tables are gone"
+    )]
+    LookUpTooSlow,
     #[error("a read-only run while this tab has an open transaction")]
     OpenTransaction,
     #[error(
@@ -99,7 +105,8 @@ impl SqlServerError {
             Self::Stopped(Stop::TimedOut(limit)) => EngineError::TimedOut(*limit),
             Self::StopUnconfirmed(stop) => EngineError::StopUnconfirmed(*stop),
             Self::Lost => EngineError::Lost,
-            Self::OpenTransaction
+            Self::LookUpTooSlow
+            | Self::OpenTransaction
             | Self::RolledBack
             | Self::NotEditable(_)
             | Self::AnswerTooLarge => EngineError::Unsupported(self.to_string()),

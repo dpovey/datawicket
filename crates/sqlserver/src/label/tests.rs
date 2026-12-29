@@ -54,6 +54,11 @@ const MODULES: &[(&str, &str)] = &[
         "ranked",
         "create function dbo.ranked(@a int) returns @b table (id int) as begin declare @c int = 1; with d as (select o.* from orders o) insert into @b select d.id from d; return end",
     ),
+    ("product", "create view dbo.product as select dbo.evil() a"),
+    (
+        "label",
+        "create function dbo.label(@a int) returns @b table (id int) as begin exec xp_x; return end",
+    ),
     (
         "lines",
         "create function dbo.lines(@a int) returns table as return select * from orders where id = @a",
@@ -94,6 +99,7 @@ fn world(source: &str) -> World {
     let mut add = |name: Name| {
         let object = objects.iter().find(|(known, ..)| {
             name.server.is_none()
+                && name.database.as_deref().unwrap_or("shop") == "shop"
                 && known.eq_ignore_ascii_case(&name.name)
                 && name.schema.as_deref().unwrap_or("dbo") == "dbo"
         });

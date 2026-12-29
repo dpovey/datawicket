@@ -1,11 +1,13 @@
 mod calls;
 mod made_here;
+mod tables;
 
 use std::collections::BTreeSet;
 
-use self::made_here::{MadeHere, Spelling};
-use super::words::{
-    AFTER_TABLES, LOCKS, NAMES_TOO, NOT_AN_ALIAS, NOT_IN_A_READ, REACH_OUTSIDE, is_in,
+use self::made_here::MadeHere;
+use super::{
+    reserved::is_reserved,
+    words::{AFTER_TABLES, LOCKS, NAMES_TOO, NOT_IN_A_READ, REACH_OUTSIDE, is_in},
 };
 use crate::sql::{Kind, Name, NameReader, Token};
 
@@ -16,13 +18,16 @@ pub(super) struct Scan {
     pub sources: BTreeSet<Name>,
     /// Functions that are not built in.
     pub functions: BTreeSet<Name>,
-    /// Of the statement itself, not of the queries inside it.
+    /// Of the statement itself, not of the queries inside it. A table without one can be named
+    /// by the last part of its name.
     pub aliases: Vec<(String, Name)>,
-    /// What the statement calls its own queries.
+    /// What the statement calls its own queries, by `with`.
     pub queries: BTreeSet<String>,
-    /// Some of `sources`. Without a table of that name, each is one of `queries` with letters in
-    /// another case.
-    pub maybe_queries: BTreeSet<Name>,
+    /// The same for those in its `from`.
+    pub queries_in_from: BTreeSet<String>,
+    /// Some of `sources`. When the server knows no object of that name, each is one of `queries`
+    /// or a function that comes with the server.
+    pub maybe_not_there: BTreeSet<Name>,
     /// Where `output … into` puts rows.
     pub filled: BTreeSet<Name>,
     /// Keywords that a query does not have, in lower case and in order.
@@ -194,72 +199,24 @@ impl<'a> Scanner<'a> {
         let is_called = self.is_symbol(at + used, '(');
         let is_table = *self.top() == Frame::TableNext;
         *self.top() = self.top().without_table();
+        if self.is_member_of_a_type(at) {
+            self.member(at);
+            return used;
+        }
         if is_called {
-            self.call(at, name);
+            if is_table {
+                self.keep_alias(self.after_parentheses(at + used), &name);
+            }
+            self.call((at, is_table), name);
             return used;
         }
         if !is_table {
             self.name_of_a_query(at, name);
             return used;
         }
-        let alias = self.alias(at + used);
-        if let Some((alias, _)) = &alias
-            && self.query_inside.is_none()
-        {
-            self.scan.aliases.push((alias.clone(), name.clone()));
-        }
+        let alias = self.keep_alias(at + used, &name);
         self.source(at, name);
-        used + alias.map_or(0, |(_, used)| used)
-    }
-
-    fn source(&mut self, at: usize, name: Name) {
-        match self.made_here(at, &name) {
-            Some(Spelling::Same) => return,
-            Some(Spelling::OtherCase) => {
-                self.scan.maybe_queries.insert(name.clone());
-            }
-            None => {}
-        }
-        self.scan.sources.insert(name);
-    }
-
-    /// `from (select …) as a`, and also `from lines(1) a`.
-    fn name_of_a_query(&mut self, at: usize, name: Name) {
-        let place = at - usize::from(self.word_before(at, &["as"]));
-        let is_after = place > 0 && self.is_symbol(place - 1, ')');
-        if is_after && *self.top() == Frame::Tables && self.query_inside.is_none() {
-            self.scan.queries.insert(name.name);
-        }
-    }
-
-    /// How many tokens `orders.*` takes. `None` for anything else, and where a table belongs.
-    fn all_columns(&self, at: usize) -> Option<usize> {
-        let star = (at..self.tokens.len()).find(|at| self.is_symbol(*at, '*'))?;
-        let table = NameReader {
-            source: self.source,
-            tokens: self.tokens.get(at..star.checked_sub(1)?)?,
-        };
-        let (_, used) = table.read()?;
-        let is_whole = at + used + 1 == star && self.is_symbol(star - 1, '.');
-        let is_table_next = self.frames.last() == Some(&Frame::TableNext);
-        (is_whole && !is_table_next).then_some(used + 2)
-    }
-
-    fn alias(&self, at: usize) -> Option<(String, usize)> {
-        let skipped = usize::from(self.is(at, "as"));
-        let token = self.tokens.get(at + skipped)?;
-        let is_name = match token.kind {
-            Kind::Quoted => true,
-            Kind::Word => {
-                let word = token.text(self.source);
-                !is_in(AFTER_TABLES, word)
-                    && !is_in(NOT_AN_ALIAS, word)
-                    && !is_in(NOT_IN_A_READ, word)
-            }
-            Kind::Variable | Kind::Text | Kind::Number | Kind::Symbol(_) | Kind::Unknown => false,
-        };
-        let (name, used) = self.name_at(at + skipped).filter(|_| is_name)?;
-        Some((name.name, skipped + used))
+        used + alias
     }
 
     /// False for a name.
@@ -293,12 +250,12 @@ impl<'a> Scanner<'a> {
         }
         *self.top() = self.top().without_table();
         if is_in(SEARCHES, &word)
-            && let Some((table, _)) = self.name_at(at + 2)
+            && let Some(table) = self.table_at(at + 2)
         {
             self.scan.sources.insert(table);
         }
         let is_filled = word == "into" && !self.word_before(at, &["insert", "merge"]);
-        if let Some((table, _)) = self.name_at(at + 1).filter(|_| is_filled) {
+        if is_filled && let Some(table) = self.table_at(at + 1) {
             self.scan.filled.insert(table);
         }
         // Not the `end` of a `case`.
@@ -311,7 +268,7 @@ impl<'a> Scanner<'a> {
 
     fn ends_tables(&self, at: usize, word: &str) -> bool {
         let is_part = match word {
-            "for" => self.is(at + 1, "system_time"),
+            "for" => self.is(at + 1, "system_time") || self.is(at + 1, "path"),
             // It can be the alias of a table too, which no value comes after.
             "output" => self.tokens.get(at + 1).is_none_or(|next| match next.kind {
                 Kind::Word => is_reserved(next.text(self.source)),
@@ -391,13 +348,6 @@ impl<'a> Scanner<'a> {
     }
 }
 
-/// Whether it is no name without quotes.
-pub(crate) fn is_reserved(word: &str) -> bool {
-    [NOT_IN_A_READ, AFTER_TABLES, NOT_AN_ALIAS, OTHER_KEYWORDS]
-        .iter()
-        .any(|words| is_in(words, word))
-}
-
 /// Functions whose first argument is a table.
 const SEARCHES: &[&str] = &[
     "containstable",
@@ -405,98 +355,4 @@ const SEARCHES: &[&str] = &[
     "semantickeyphrasetable",
     "semanticsimilaritydetailstable",
     "semanticsimilaritytable",
-];
-
-/// The other reserved words. None of them is a name without quotes.
-const OTHER_KEYWORDS: &[&str] = &[
-    "all",
-    "and",
-    "any",
-    "as",
-    "asc",
-    "between",
-    "browse",
-    "by",
-    "cascade",
-    "case",
-    "clustered",
-    "coalesce",
-    "collate",
-    "column",
-    "compute",
-    "constraint",
-    "contains",
-    "containstable",
-    "convert",
-    "current",
-    "current_date",
-    "current_time",
-    "current_timestamp",
-    "current_user",
-    "database",
-    "desc",
-    "distinct",
-    "distributed",
-    "double",
-    "else",
-    "end",
-    "escape",
-    "exists",
-    "external",
-    "file",
-    "fillfactor",
-    "foreign",
-    "freetext",
-    "freetexttable",
-    "function",
-    "holdlock",
-    "identity",
-    "identitycol",
-    "in",
-    "is",
-    "key",
-    "like",
-    "national",
-    "nonclustered",
-    "not",
-    "null",
-    "nullif",
-    "of",
-    "off",
-    "offsets",
-    "opendatasource",
-    "openquery",
-    "openrowset",
-    "openxml",
-    "or",
-    "over",
-    "percent",
-    "plan",
-    "precision",
-    "primary",
-    "public",
-    "read",
-    "references",
-    "restrict",
-    "rowcount",
-    "rowguidcol",
-    "rule",
-    "schema",
-    "semantickeyphrasetable",
-    "semanticsimilaritydetailstable",
-    "semanticsimilaritytable",
-    "session_user",
-    "some",
-    "system_user",
-    "table",
-    "then",
-    "to",
-    "top",
-    "try_convert",
-    "tsequal",
-    "unique",
-    "user",
-    "varying",
-    "view",
-    "within",
 ];

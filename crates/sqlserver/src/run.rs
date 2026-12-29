@@ -153,8 +153,7 @@ impl Runner<'_> {
     async fn look_up(&mut self, statements: &[Parsed<'_>]) -> Result<World, SqlServerError> {
         let limit = self.time_left.min(CONNECT_TIMEOUT);
         let world = timeout(limit, learn(&mut self.connection.client, statements)).await;
-        // The connection goes, and with it an open transaction.
-        world.or(Err(SqlServerError::Lost))?
+        world.or(Err(SqlServerError::LookUpTooSlow))?
     }
 
     /// The server has no transactions that only read, so a label has to do.

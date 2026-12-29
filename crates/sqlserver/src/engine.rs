@@ -12,7 +12,7 @@ use datawicket_core::{
 use crate::{
     connection::{Connector, endpoint},
     session::SqlServerSession,
-    sql::statements,
+    sql::places,
     url,
 };
 
@@ -63,8 +63,7 @@ impl Engine for SqlServerEngine {
     }
 
     fn statements(&self, source: &str) -> Vec<Range<usize>> {
-        let statements = statements(source).into_iter();
-        statements.map(|statement| statement.range).collect()
+        places(source)
     }
 
     async fn connect(&self, request: ConnectRequest) -> Result<Arc<dyn Session>, EngineError> {

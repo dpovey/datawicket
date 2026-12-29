@@ -8,14 +8,19 @@ use crate::{
 };
 
 impl Scanner<'_> {
-    pub(super) fn call(&mut self, at: usize, name: Name) {
-        if at > 0 && self.is_symbol(at - 1, ':') {
-            if !self.is_function_of_a_type(at) {
-                self.scan.findings.insert(Finding::UnknownFunction);
-            }
-            return;
+    /// `geography::Point(…)`, or a property. Both run what an assembly has for them.
+    pub(super) fn is_member_of_a_type(&self, at: usize) -> bool {
+        at > 1 && self.is_symbol(at - 1, ':') && self.is_symbol(at - 2, ':')
+    }
+
+    pub(super) fn member(&mut self, at: usize) {
+        if !self.is_of_a_known_type(at) {
+            self.scan.findings.insert(Finding::UnknownFunction);
         }
-        if self.is_method(at) {
+    }
+
+    pub(super) fn call(&mut self, (at, is_table): (usize, bool), name: Name) {
+        if name.is_plain() && self.is_method(at) {
             self.scan.findings.insert(Finding::Method);
             return;
         }
@@ -37,16 +42,23 @@ impl Scanner<'_> {
         let is_word = self.tokens[at].kind == Kind::Word;
         if is_word && name.name.eq_ignore_ascii_case("changetable") {
             // `changetable(changes orders, 0)`
-            let table = self.name_at(at + 3);
-            self.scan.sources.extend(table.map(|(table, _)| table));
+            let table = self.table_at(at + 3);
+            self.scan.sources.extend(table);
         }
-        if !is_defined && !(is_word && is_in(ONLY_READ, &name.name)) {
+        if is_defined {
+            return;
+        }
+        if !(is_word && is_in(ONLY_READ, &name.name)) {
             self.scan.functions.insert(name);
+        } else if is_table {
+            // `from product (nolock)`, or someone's own `label(1)`.
+            self.scan.maybe_not_there.insert(name.clone());
+            self.scan.sources.insert(name);
         }
     }
 
-    /// `geography::Point(…)`, but not the same with a schema, which is someone's own type.
-    fn is_function_of_a_type(&self, at: usize) -> bool {
+    /// Not with a schema, which is someone's own type.
+    fn is_of_a_known_type(&self, at: usize) -> bool {
         let Some(place) = at.checked_sub(3) else {
             return false;
         };
@@ -54,7 +66,8 @@ impl Scanner<'_> {
         !has_schema && is_in(TYPES_WITH_FUNCTIONS, self.text(place))
     }
 
-    /// `(select …).value(…)`, or a method of what a method gave. `select .dbo.tax(1)` is none.
+    /// `(select …).value(…)`, or a method of what a method gave. Neither `select .dbo.tax(1)` nor
+    /// `top (1) .dbo.tax(1)` is one, but only the schema tells the second one apart.
     fn is_method(&self, at: usize) -> bool {
         let Some(value) = at.checked_sub(2).filter(|_| self.is_symbol(at - 1, '.')) else {
             return false;

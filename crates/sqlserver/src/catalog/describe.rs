@@ -151,6 +151,14 @@ pub(super) async fn index_columns(
     rows.map(|row| Ok((row.integer(0)?, row))).collect()
 }
 
+/// Empty for what the server does anyway, which is to refuse them.
+pub(super) fn duplicates(index: &Row) -> Result<&'static str, CatalogError> {
+    Ok(match index.flag(13)? {
+        true => " with (ignore_dup_key = on)",
+        false => "",
+    })
+}
+
 pub(super) fn index((object, columns): (&ObjectRef, &[&Row])) -> Result<Index, CatalogError> {
     let first = columns.first().ok_or(CatalogError::Missing)?;
     let (mut keys, mut written, mut included) = (vec![], vec![], vec![]);
@@ -184,9 +192,10 @@ pub(super) fn index((object, columns): (&ObjectRef, &[&Row])) -> Result<Index, C
     let table = object.path.iter().skip(1).map(|part| quoted(part));
     Ok(Index {
         definition: format!(
-            "create {unique}{kind} index {} on {} {on}",
+            "create {unique}{kind} index {} on {} {on}{}",
             quoted(&name),
             table.collect::<Vec<_>>().join("."),
+            duplicates(first)?,
         ),
         summary: match &*kind {
             USUAL_KIND => on,

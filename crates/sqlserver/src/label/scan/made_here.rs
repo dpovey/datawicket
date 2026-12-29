@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use super::{super::words::is_other_case, Scanner};
-use crate::sql::{Name, end_of_statement};
+use crate::sql::{Kind, Name, end_of_statement};
 
 /// A name from `with a (b) as (…)`.
 pub(super) struct MadeHere {
@@ -10,13 +10,16 @@ pub(super) struct MadeHere {
     pub defined_at: usize,
     /// The tokens among which the name stands for this. Before them it is something else.
     scope: Range<usize>,
+    /// From here on, the statement may have ended.
+    unclear_from: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Spelling {
     Same,
-    /// Whether that is the same name depends on the database.
-    OtherCase,
+    /// Whether it is the same name depends on the database, for one with letters in another case,
+    /// or on where the server ends the statement.
+    Unclear,
 }
 
 impl Scanner<'_> {
@@ -31,47 +34,89 @@ impl Scanner<'_> {
 
     /// `with a as (…), b (c) as (…)`
     fn names_made_by(&mut self, with: usize) {
-        let mut end = None;
+        let mut made = vec![];
         let mut at = with;
         loop {
             let defined_at = at + 1;
             let Some((name, used)) = self.name_at(defined_at) else {
-                return;
+                break;
             };
             at = defined_at + used;
             if self.is_symbol(at, '(') {
                 at = self.after_parentheses(at);
             }
             if !self.is(at, "as") || !self.is_symbol(at + 1, '(') {
-                return;
+                break;
             }
-            // Not before there is such a name, because `with (nolock)` can be there many times.
-            let end =
-                *end.get_or_insert_with(|| end_of_statement((self.source, self.tokens), with));
-            self.scan.queries.insert(name.name.clone());
-            self.made_here.push(MadeHere {
-                name: name.name,
-                defined_at,
-                scope: at + 1..end,
-            });
+            made.push((name.name, defined_at, at + 1));
             at = self.after_parentheses(at + 1);
             if !self.is_symbol(at, ',') {
-                return;
+                break;
             }
         }
+        // Not without a name, because `with (nolock)` can be there many times.
+        if made.is_empty() {
+            return;
+        }
+        let end = end_of_statement((self.source, self.tokens), with);
+        let unclear_from = self.next_query((at, end));
+        for (name, defined_at, start) in made {
+            self.scan.queries.insert(name.clone());
+            self.made_here.push(MadeHere {
+                name,
+                defined_at,
+                scope: start..end,
+                unclear_from,
+            });
+        }
+    }
+
+    /// `select 1 (select 2)` are two statements, but `isnull((select 1), 2)` is one. Where nobody
+    /// can tell, this says that there is another one.
+    fn next_query(&self, (start, end): (usize, usize)) -> usize {
+        let mut depth = 0_usize;
+        for at in start..end {
+            if depth == 0 && at > start && self.may_start_a_query(at) {
+                return at;
+            }
+            if self.is_symbol(at, '(') {
+                depth += 1;
+            } else if self.is_symbol(at, ')') {
+                depth = depth.saturating_sub(1);
+            }
+        }
+        end
+    }
+
+    fn may_start_a_query(&self, at: usize) -> bool {
+        if !self.is_symbol(at, '(') {
+            return false;
+        }
+        let first = (at..self.tokens.len()).find(|at| !self.is_symbol(*at, '('));
+        let goes_on = match self.tokens[at - 1].kind {
+            Kind::Symbol(symbol) => symbol != ')',
+            Kind::Word => self.word_before(at, BEFORE_A_QUERY),
+            Kind::Quoted | Kind::Variable | Kind::Text | Kind::Number | Kind::Unknown => false,
+        };
+        !goes_on && first.is_some_and(|first| self.is(first, "select"))
     }
 
     pub(super) fn made_here(&self, at: usize, name: &Name) -> Option<Spelling> {
+        // `.orders` is never one of them.
+        let can_be = name.is_plain() && !(at > 0 && self.is_symbol(at - 1, '.'));
         let here = self.made_here.iter();
-        let mut here = here.filter(|made| name.is_plain() && made.scope.contains(&at));
-        if here.clone().any(|made| made.name == name.name) {
+        let mut here = here.filter(|made| can_be && made.scope.contains(&at));
+        if here
+            .clone()
+            .any(|made| made.name == name.name && at < made.unclear_from)
+        {
             return Some(Spelling::Same);
         }
-        here.any(|made| is_other_case((&made.name, &name.name)))
-            .then_some(Spelling::OtherCase)
+        here.any(|made| made.name == name.name || is_other_case((&made.name, &name.name)))
+            .then_some(Spelling::Unclear)
     }
 
-    fn after_parentheses(&self, start: usize) -> usize {
+    pub(super) fn after_parentheses(&self, start: usize) -> usize {
         let mut depth = 0_usize;
         for at in start..self.tokens.len() {
             if self.is_symbol(at, '(') {
@@ -86,3 +131,34 @@ impl Scanner<'_> {
         self.tokens.len()
     }
 }
+
+/// Keywords that a query in parentheses can follow within a statement.
+const BEFORE_A_QUERY: &[&str] = &[
+    "all",
+    "and",
+    "any",
+    "as",
+    "between",
+    "by",
+    "case",
+    "distinct",
+    "else",
+    "except",
+    "exists",
+    "from",
+    "in",
+    "intersect",
+    "join",
+    "like",
+    "not",
+    "on",
+    "or",
+    "select",
+    "some",
+    "then",
+    "top",
+    "union",
+    "values",
+    "when",
+    "where",
+];

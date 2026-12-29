@@ -1,10 +1,7 @@
 use std::{
     collections::HashMap,
     num::NonZeroU64,
-    sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
@@ -44,8 +41,6 @@ const LABEL_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) struct SqlServerSession {
     connector: Arc<Connector>,
     server: ServerInfo,
-    /// A tab may read a filter in another way than a preview does, which has its own connection.
-    has_own_settings: AtomicBool,
     /// `None` once the session is closed.
     connections: Mutex<Option<Connections>>,
 }
@@ -81,7 +76,6 @@ impl SqlServerSession {
         Ok(Self {
             connector,
             server,
-            has_own_settings: AtomicBool::new(false),
             connections: Mutex::new(Some(connections)),
         })
     }
@@ -113,6 +107,8 @@ impl SqlServerSession {
         let tab = tabs
             .entry(request.tab)
             .or_insert_with(|| Tab::new(Arc::clone(&self.connector)));
+        tab.has_own_settings |=
+            matches!(purpose, Purpose::Run(_)) && preview::may_change_settings(&request.source);
         tab.queue((request, outbox, purpose))
     }
 
@@ -147,6 +143,13 @@ impl SqlServerSession {
             complete: true,
             on: None,
         })
+    }
+
+    /// A preview is not told which tab it is for.
+    fn a_tab_has_own_settings(&self) -> bool {
+        let connections = self.connections();
+        let mut tabs = connections.iter().flat_map(|open| open.tabs.values());
+        tabs.any(|tab| tab.has_own_settings)
     }
 
     /// Nothing in here can be left half changed by a panic.
@@ -263,9 +266,6 @@ impl Session for SqlServerSession {
     async fn run(&self, request: RunRequest) -> Result<RunHandle, EngineError> {
         stay_in_place((request.database.as_deref(), request.schema.as_deref()))?;
         let channel = Channel::open().await.or(Err(EngineError::Lost))?;
-        if preview::may_change_settings(&request.source) {
-            self.has_own_settings.store(true, Ordering::Relaxed);
-        }
         self.queue((request, channel.outbox, Purpose::Run(channel.finished)))?;
         Ok(RunHandle {
             events: channel.events,
@@ -285,7 +285,7 @@ impl Session for SqlServerSession {
             Err(_) => Ok(Preview::without_rows(Matched::Unknown)),
             Ok(outcome) => {
                 let shown = outcome?;
-                Ok(match self.has_own_settings.load(Ordering::Relaxed) {
+                Ok(match self.a_tab_has_own_settings() {
                     true => preview::with_other_settings(shown),
                     false => shown,
                 })
