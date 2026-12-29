@@ -228,7 +228,10 @@ impl<'a> Parsed<'a> {
             return self.select_into();
         }
         let certainty = world.effects((&self.scan, &[])).certainty;
-        let summary = match (first, self.scan.functions.first()) {
+        // Someone's own `label(1)`, which could also have come with the server.
+        let mut own = self.scan.maybe_not_there.iter();
+        let own = own.find(|name| world.found(name).is_some() && !world.is_table_or_view(name));
+        let summary = match (first, self.scan.functions.first().or(own)) {
             (_, Some(function)) if certainty == Certainty::MayDoAnything => {
                 format!("call {}", function.shown())
             }

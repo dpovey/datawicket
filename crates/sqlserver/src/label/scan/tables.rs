@@ -1,8 +1,4 @@
-use super::{
-    super::words::{AFTER_TABLES, NOT_AN_ALIAS, NOT_IN_A_READ, is_in},
-    Finding, Frame, Scanner,
-    made_here::Spelling,
-};
+use super::{super::reserved::is_reserved, Finding, Frame, Scanner, made_here::Spelling};
 use crate::sql::{Kind, Name, NameReader, Token};
 
 impl Scanner<'_> {
@@ -67,12 +63,7 @@ impl Scanner<'_> {
         let token = self.tokens.get(at + skipped)?;
         let is_name = match token.kind {
             Kind::Quoted => true,
-            Kind::Word => {
-                let word = token.text(self.source);
-                !is_in(AFTER_TABLES, word)
-                    && !is_in(NOT_AN_ALIAS, word)
-                    && !is_in(NOT_IN_A_READ, word)
-            }
+            Kind::Word => !is_reserved(token.text(self.source)),
             Kind::Variable | Kind::Text | Kind::Number | Kind::Symbol(_) | Kind::Unknown => false,
         };
         let (name, used) = self.name_at(at + skipped).filter(|_| is_name)?;

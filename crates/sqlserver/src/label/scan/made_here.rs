@@ -1,7 +1,10 @@
 use std::ops::Range;
 
-use super::{super::words::is_other_case, Scanner};
-use crate::sql::{Kind, Name, end_of_statement};
+use super::{
+    super::{reserved::may_start_a_query, words::is_other_case},
+    Scanner,
+};
+use crate::sql::{Name, end_of_statement};
 
 /// A name from `with a (b) as (…)`.
 pub(super) struct MadeHere {
@@ -76,7 +79,7 @@ impl Scanner<'_> {
     fn next_query(&self, (start, end): (usize, usize)) -> usize {
         let mut depth = 0_usize;
         for at in start..end {
-            if depth == 0 && at > start && self.may_start_a_query(at) {
+            if depth == 0 && at > start && may_start_a_query((self.source, self.tokens), at) {
                 return at;
             }
             if self.is_symbol(at, '(') {
@@ -86,19 +89,6 @@ impl Scanner<'_> {
             }
         }
         end
-    }
-
-    fn may_start_a_query(&self, at: usize) -> bool {
-        if !self.is_symbol(at, '(') {
-            return false;
-        }
-        let first = (at..self.tokens.len()).find(|at| !self.is_symbol(*at, '('));
-        let goes_on = match self.tokens[at - 1].kind {
-            Kind::Symbol(symbol) => symbol != ')',
-            Kind::Word => self.word_before(at, BEFORE_A_QUERY),
-            Kind::Quoted | Kind::Variable | Kind::Text | Kind::Number | Kind::Unknown => false,
-        };
-        !goes_on && first.is_some_and(|first| self.is(first, "select"))
     }
 
     pub(super) fn made_here(&self, at: usize, name: &Name) -> Option<Spelling> {
@@ -131,34 +121,3 @@ impl Scanner<'_> {
         self.tokens.len()
     }
 }
-
-/// Keywords that a query in parentheses can follow within a statement.
-const BEFORE_A_QUERY: &[&str] = &[
-    "all",
-    "and",
-    "any",
-    "as",
-    "between",
-    "by",
-    "case",
-    "distinct",
-    "else",
-    "except",
-    "exists",
-    "from",
-    "in",
-    "intersect",
-    "join",
-    "like",
-    "not",
-    "on",
-    "or",
-    "select",
-    "some",
-    "then",
-    "top",
-    "union",
-    "values",
-    "when",
-    "where",
-];

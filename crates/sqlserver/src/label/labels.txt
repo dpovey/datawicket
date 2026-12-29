@@ -66,6 +66,9 @@ high hidden_effects | view:dbo.nested | with nested as (select 1 b) select * fro
 high hidden_effects | view:dbo.nested | with nested as (select 1 b) select * from nested where 1 = 1 (select * from nested)
 high hidden_effects | view:dbo.nested | with nested as (select 1 b) select 1 year ((select * from nested))
 high hidden_effects | view:dbo.nested | declare @a int; with nested as (select 1 b) (select b from nested) select * from nested
+change | dbo.orders | with nested as (select 1 b) insert orders (id) values (1)
+high hidden_effects | dbo.orders view:dbo.nested | with nested as (select 1 b) insert orders default values (select * from nested)
+high no_filter hidden_effects | dbo.orders view:dbo.nested | with nested as (select 1 b) delete orders output deleted.* (select * from nested)
 read | | with nested as (select 1 b) (select b from nested)
 read | | with nested as (select 1 b) select * from nested where b in (select b from nested)
 read | dbo.orders | with orders as (select 1 id) select isnull((select 1), 2), (select id from orders)
@@ -178,7 +181,17 @@ high no_filter | dbo.orders | delete orders where convert(int, '1') = 1
 high no_filter | dbo.orders | delete orders where datediff(day, '2020-01-01', '2021-01-01') > 0
 high no_filter | dbo.orders | delete orders where 'a' = 'a' collate Latin1_General_CI_AS
 high no_filter | dbo.orders | delete orders where getdate() > '2020-01-01'
+high no_filter | dbo.customers dbo.orders | delete orders where 1 = 1 (select id from customers)
+high no_filter | dbo.customers dbo.orders | update orders set total = 1 where (1 = 1) ((select id from customers))
+change | dbo.customers dbo.orders | delete orders where id in (select id from customers)
+change | dbo.customers dbo.orders | delete orders where isnull((select max(id) from customers), 0) = id
+high no_filter | dbo.accounts dbo.customers dbo.orders | merge orders using customers c join accounts a on a.id = case when 1 = 1 then c.id end on 1 = 1 when matched then delete;
+change | dbo.customers dbo.orders | merge orders o using customers c on case when c.id = o.id then 1 end = 1 when matched then delete;
+high no_filter | dbo.orders | delete orders where sysdatetimeoffset() at time zone 'UTC' > '2020-01-01'
+high no_filter | dbo.orders | delete orders where trim(leading 'a' from 'ab') = 'b'
+high no_filter | dbo.orders | delete orders where geography::Point(1, 2, 4326).Lat = 1
 high no_filter | dbo.orders | delete orders where user = user
+high no_filter | dbo.orders | delete orders where case when 1 = 1 then 1 end = 1
 high no_filter | dbo.orders | delete orders where current_user = system_user
 high no_filter | dbo.orders | delete orders where cast(1 as sys.int) = 1
 high no_filter | dbo.orders | delete orders where cast(1 as double precision) = 1
@@ -229,6 +242,7 @@ high not_understood | | declare @a int; throw 50000, 'a', 1
 high not_understood | | declare @a int; archive
 high not_understood | | declare @a uniqueidentifier end conversation @a with cleanup
 high not_understood | | select 1 end conversation 'a' with cleanup
+high not_understood | dbo.orders | select * from orders end conversation 'a' with cleanup
 high not_understood | | declare @a int use hint select 1
 high not_understood | dbo.orders | insert into orders (id) values (1); select scope_identity()
 high not_understood | dbo.customers dbo.orders | insert into orders (id) values (1); insert into customers (id) values (1); declare @a int

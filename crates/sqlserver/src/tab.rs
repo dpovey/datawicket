@@ -129,7 +129,8 @@ struct Worker {
 enum Place {
     Free,
     Open(Box<Connection>),
-    /// Nobody has heard yet that the connection is gone, and with it a transaction.
+    /// Nobody has heard yet that the connection is gone, and with it a transaction. A question
+    /// that was dropped leaves this behind, so only this tab has lost anything.
     Lost,
 }
 
@@ -176,7 +177,7 @@ impl Worker {
 
     async fn connect_for(&mut self, run: &Run) -> Result<&mut Connection, EngineError> {
         let here = match &self.place {
-            Place::Lost => return Err(EngineError::Lost),
+            Place::Lost => return Err(EngineError::Reconnected),
             Place::Open(connection) => Some(connection.id),
             Place::Free => None,
         };

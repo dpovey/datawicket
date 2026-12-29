@@ -182,6 +182,7 @@ fn summaries() {
         ("exec @a = archive", "call archive"),
         ("sp_who", "call sp_who"),
         ("select dbo.evil()", "call dbo.evil"),
+        ("select * from label(1)", "call label"),
         ("begin tran", "begin a transaction"),
         ("drop table [a\nb]", "drop table a\\nb"),
         ("£", "run SQL that DataWicket cannot read"),

@@ -27,8 +27,8 @@ pub(crate) enum SqlServerError {
     Lost,
     /// Only the connection of one tab goes. The others keep theirs.
     #[error(
-        "looking up the names in this statement took too long, so this tab gets a new server \
-         connection. An open transaction and temporary tables are gone"
+        "Looking up the names in a statement took too long, so it was not run. This tab gets a \
+         new server connection. An open transaction and temporary tables are gone."
     )]
     LookUpTooSlow,
     #[error("a read-only run while this tab has an open transaction")]
@@ -105,8 +105,12 @@ impl SqlServerError {
             Self::Stopped(Stop::TimedOut(limit)) => EngineError::TimedOut(*limit),
             Self::StopUnconfirmed(stop) => EngineError::StopUnconfirmed(*stop),
             Self::Lost => EngineError::Lost,
-            Self::LookUpTooSlow
-            | Self::OpenTransaction
+            Self::LookUpTooSlow => EngineError::Query {
+                message: self.to_string(),
+                code: None,
+                position: None,
+            },
+            Self::OpenTransaction
             | Self::RolledBack
             | Self::NotEditable(_)
             | Self::AnswerTooLarge => EngineError::Unsupported(self.to_string()),

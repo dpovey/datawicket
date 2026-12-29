@@ -4,7 +4,7 @@ use datawicket_core::operation::{Risk, Trait};
 
 use super::{
     Parsed, Verdict,
-    reserved::is_reserved,
+    reserved::{is_reserved, may_start_a_query},
     words::{CHANGING, NOT_IN_A_READ, is_in, is_other_case},
     world::World,
 };
@@ -204,7 +204,16 @@ impl Parsed<'_> {
     /// The joins of the source have an `on` too, but before it.
     fn merge_condition(&self) -> Option<Range<usize>> {
         let words = self.words_outside();
-        let when = words.clone().find(|(_, word)| word == "when")?.0;
+        let mut cases = 0_usize;
+        let when = words.clone().find(|(_, word)| {
+            match &**word {
+                "case" => cases += 1,
+                "end" => cases = cases.saturating_sub(1),
+                _ => {}
+            }
+            cases == 0 && word == "when"
+        });
+        let when = when?.0;
         let on = words
             .filter(|(at, word)| *at < when && word == "on")
             .last()?;
@@ -215,8 +224,18 @@ impl Parsed<'_> {
     fn clause(&self, (start, end): (&str, &str)) -> Option<Range<usize>> {
         let mut words = self.words_outside();
         let from = words.find(|(_, word)| word == start)?.0 + 1;
-        let end = words.find(|(_, word)| word == end);
-        Some(from..end.map_or(self.tokens.len(), |(at, _)| at))
+        let end = words.find(|(_, word)| word == end).map(|(at, _)| at);
+        let end = end.unwrap_or(self.tokens.len());
+        let next = (from..end).find(|at| self.is_next_query(*at));
+        Some(from..next.unwrap_or(end))
+    }
+
+    /// Not `isnull((select 1), 2)`.
+    fn is_next_query(&self, at: usize) -> bool {
+        let is_call = self.tokens.get(at + 1).is_some_and(|it| it.is_symbol('('))
+            && self.tokens[at - 1].kind != Kind::Symbol(')')
+            && !is_reserved(self.tokens[at - 1].text(self.source));
+        !is_call && may_start_a_query((self.source, &self.tokens), at)
     }
 
     /// The words that no parentheses are around, in lower case.
@@ -233,7 +252,7 @@ impl Parsed<'_> {
         })
     }
 
-    /// Also a collation.
+    /// Also a collation, a time zone, and what is said about a value and not by a column.
     fn is_type_or_unit(&self, at: usize) -> bool {
         let Some(before) = at.checked_sub(1) else {
             return false;
@@ -247,7 +266,24 @@ impl Parsed<'_> {
             && before
                 .checked_sub(1)
                 .is_some_and(|schema| self.is_type_or_unit(schema));
-        is_first || is_part || matches!(&*self.word(before), "as" | "collate" | "national")
+        // `geography::Point(…).Lat`, `trim(leading 'a' from 'ab')` and `at time zone 'UTC'`
+        let next = self.tokens.get(at + 1);
+        let is_static = next.is_some_and(|next| next.is_symbol(':'));
+        let is_member = self.tokens[before].is_symbol('.')
+            && before > 0
+            && self.tokens[before - 1].is_symbol(')');
+        let is_side = ["leading", "trailing", "both"].contains(&&*self.word(at))
+            && next.is_some_and(|next| !matches!(next.kind, Kind::Symbol(_)));
+        let zone = ["at", "time", "zone"];
+        let in_zone = (0..3).any(|place| {
+            let start = at.checked_sub(place);
+            start.is_some_and(|start| (0..3).all(|it| self.word(start + it) == zone[it]))
+        });
+        let is_said = is_static || is_member || is_side || in_zone;
+        is_said
+            || is_first
+            || is_part
+            || matches!(&*self.word(before), "as" | "collate" | "national")
     }
 
     /// `where 1 = 1` leaves nothing out.
