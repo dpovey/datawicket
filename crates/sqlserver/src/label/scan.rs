@@ -1,5 +1,8 @@
+mod made_here;
+
 use std::collections::BTreeSet;
 
+use self::made_here::MadeHere;
 use super::words::{
     AFTER_TABLES, CHANGING, LOCKS, NOT_AN_ALIAS, NOT_IN_A_READ, ONLY_READ, REACH_OUTSIDE,
     TYPES_WITH_FUNCTIONS, XML_METHODS, is_in,
@@ -64,8 +67,7 @@ pub(super) struct Scanner<'a> {
     source: &'a str,
     tokens: &'a [Token],
     frames: Vec<Frame>,
-    /// Names from `with a as (…)`.
-    made_here: BTreeSet<String>,
+    made_here: Vec<MadeHere>,
     scan: Scan,
 }
 
@@ -75,7 +77,7 @@ impl<'a> Scanner<'a> {
             source,
             tokens,
             frames: vec![Frame::default()],
-            made_here: BTreeSet::new(),
+            made_here: vec![],
             scan: Scan::default(),
         };
         scanner.find_names_made_here();
@@ -83,10 +85,6 @@ impl<'a> Scanner<'a> {
         while at < tokens.len() {
             at += scanner.take(at).max(1);
         }
-        let made_here = scanner.made_here;
-        let is_made_here =
-            |name: &Name| name.schema.is_none() && made_here.contains(&name.name.to_lowercase());
-        scanner.scan.sources.retain(|name| !is_made_here(name));
         scanner.scan
     }
 
@@ -117,44 +115,6 @@ impl<'a> Scanner<'a> {
             tokens: self.tokens.get(at..)?,
         }
         .read()
-    }
-
-    /// `with a as (…), b (c) as (…)`
-    fn find_names_made_here(&mut self) {
-        if !self.is(0, "with") {
-            return;
-        }
-        let mut at = 1;
-        while let Some((name, used)) = self.name_at(at) {
-            self.made_here.insert(name.name.to_lowercase());
-            at += used;
-            if self.is_symbol(at, '(') {
-                at = self.after_parentheses(at);
-            }
-            if !self.is(at, "as") {
-                return;
-            }
-            at = self.after_parentheses(at + 1);
-            if !self.is_symbol(at, ',') {
-                return;
-            }
-            at += 1;
-        }
-    }
-
-    fn after_parentheses(&self, start: usize) -> usize {
-        let mut depth = 0_usize;
-        for at in start..self.tokens.len() {
-            if self.is_symbol(at, '(') {
-                depth += 1;
-            } else if self.is_symbol(at, ')') {
-                depth = depth.saturating_sub(1);
-            }
-            if depth == 0 {
-                return at + 1;
-            }
-        }
-        self.tokens.len()
     }
 
     /// How many tokens it took.
@@ -209,8 +169,11 @@ impl<'a> Scanner<'a> {
             return 1;
         }
         let Some((name, used)) = self.name_at(at) else {
-            self.scan.findings.insert(Finding::Unknown);
-            return 1;
+            let all_columns = self.all_columns(at);
+            if all_columns.is_none() {
+                self.scan.findings.insert(Finding::Unknown);
+            }
+            return all_columns.unwrap_or(1);
         };
         for part in at + 1..at + used {
             let word = self.text(part);
@@ -233,8 +196,23 @@ impl<'a> Scanner<'a> {
         if let Some((alias, _)) = &alias {
             self.scan.aliases.push((alias.clone(), name.clone()));
         }
-        self.scan.sources.insert(name);
+        if !self.is_made_here(at, &name) {
+            self.scan.sources.insert(name);
+        }
         used + alias.map_or(0, |(_, used)| used)
+    }
+
+    /// How many tokens `orders.*` takes. `None` for anything else, and where a table belongs.
+    fn all_columns(&self, at: usize) -> Option<usize> {
+        let star = (at..self.tokens.len()).find(|at| self.is_symbol(*at, '*'))?;
+        let table = NameReader {
+            source: self.source,
+            tokens: self.tokens.get(at..star.checked_sub(1)?)?,
+        };
+        let (_, used) = table.read()?;
+        let is_whole = at + used + 1 == star && self.is_symbol(star - 1, '.');
+        let is_table_next = self.frames.last() == Some(&Frame::TableNext);
+        (is_whole && !is_table_next).then_some(used + 2)
     }
 
     fn alias(&self, at: usize) -> Option<(String, usize)> {
@@ -378,8 +356,8 @@ impl<'a> Scanner<'a> {
         }
         let Some(schema) = &name.schema else {
             let is_alias = self.word_before(at, &["as"]) || (at > 0 && self.is_symbol(at - 1, ')'));
-            let is_made_here = self.made_here.contains(&name.name.to_lowercase());
-            if !is_alias && !is_made_here && !(is_word && is_in(ONLY_READ, &name.name)) {
+            let is_defined = self.made_here.iter().any(|made| made.defined_at == at);
+            if !is_alias && !is_defined && !(is_word && is_in(ONLY_READ, &name.name)) {
                 self.scan.functions.insert(name);
             }
             return;

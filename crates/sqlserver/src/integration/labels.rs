@@ -1,4 +1,4 @@
-use datawicket_core::operation::Risk;
+use datawicket_core::{operation::Risk, value::Value};
 
 use super::{console::Console, on_each_version, server::Server};
 use crate::label::table::{LABELS, as_row};
@@ -6,13 +6,15 @@ use crate::label::table::{LABELS, as_row};
 on_each_version!(
     labels,
     in_a_tab_with_odd_settings,
+    names_made_by_with,
+    names_in_a_module,
     names_in_other_places,
     a_long_script,
 );
 
 const SCHEMA: &str = include_str!("labels.sql");
-/// Not in the schema: the server has no linked server and no assembly.
-const NOT_HERE: [&str; 3] = ["openquery", "reaching", "compiled"];
+/// Not in the schema: the server has no linked server, no assembly and no function of that name.
+const NOT_HERE: [&str; 4] = ["openquery", "reaching", "compiled", "newer"];
 
 /// The table that the tests without a server use too, where the test wrote down what a server
 /// would answer.
@@ -74,6 +76,39 @@ async fn in_a_tab_with_odd_settings(server: Server) {
             assert_eq!(prepared.operations[0].risk, Risk::High, "{setting}");
         }
     }
+}
+
+/// What the labels take for granted: `with` can hide a table only after it made the name.
+async fn names_made_by_with(server: Server) {
+    let console = Console::open(&server).await;
+    console
+        .setup("create table orders (id int); insert orders values (7)")
+        .await;
+    for (source, expected) in [
+        ("with orders as (select 1 id) select id from orders", 1),
+        (
+            "with a as (select id from orders), orders as (select 1 id) select id from a",
+            7,
+        ),
+    ] {
+        assert_eq!(
+            console.value(source).await,
+            Value::Int32(expected),
+            "{source}"
+        );
+    }
+}
+
+/// A module in another schema finds names there first, and then in `dbo`.
+async fn names_in_a_module(server: Server) {
+    let console = Console::open(&server).await;
+    console
+        .setup("create schema warehouse;\ngo\ncreate table warehouse.stock (id int);\ngo\ncreate view warehouse.full_stock as select s.* from stock s")
+        .await;
+    let prepared = console.prepare("select * from warehouse.full_stock").await;
+    let operation = &prepared.operations[0];
+    assert_eq!(operation.risk, Risk::Read);
+    assert!(operation.traits.is_empty());
 }
 
 async fn names_in_other_places(server: Server) {

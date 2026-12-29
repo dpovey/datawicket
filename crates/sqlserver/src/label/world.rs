@@ -95,7 +95,17 @@ impl World {
 
     /// Also looks inside the views and functions that a query uses.
     pub(super) fn certainty(&self, scan: &Scan) -> Certainty {
+        let mut functions = scan.functions.iter();
+        if functions.any(|name| self.is_unknown_function((name, std::slice::from_ref(name)))) {
+            return Certainty::MayDoAnything;
+        }
         self.certainty_of(scan, &mut BTreeSet::new())
+    }
+
+    /// One that comes with the server, but that nobody here has heard of. Others need a schema,
+    /// or are in one of these places.
+    fn is_unknown_function(&self, (name, places): (&Name, &[Name])) -> bool {
+        name.schema.is_none() && places.iter().all(|place| self.found(place).is_none())
     }
 
     fn certainty_of(&self, scan: &Scan, seen: &mut BTreeSet<Name>) -> Certainty {
@@ -118,7 +128,8 @@ impl World {
             return Certainty::MayDoAnything;
         };
         let Some(found) = known else {
-            // A query cannot use what is not there, except a method of a value.
+            // A query cannot use a table that is not there. With a schema, it can be a method of a
+            // value.
             return match name.schema {
                 Some(_) => Certainty::Unclear,
                 None => Certainty::OnlyReads,
@@ -144,10 +155,31 @@ impl World {
             .other_words
             .iter()
             .any(|word| word.starts_with("exec") && word != EXECUTE_AS);
-        match executes {
-            true => Certainty::MayDoAnything,
-            false => self.certainty_of(&scan, seen),
+        let mut functions = scan.functions.iter();
+        let is_unknown = |name| self.is_unknown_function((name, &found.seen_from_here(name)));
+        if executes || functions.any(is_unknown) {
+            return Certainty::MayDoAnything;
         }
+        let here = |names: &BTreeSet<Name>| {
+            let names = names.iter().flat_map(|name| self.used_by(found, name));
+            names.collect()
+        };
+        let scan = Scan {
+            sources: here(&scan.sources),
+            functions: here(&scan.functions),
+            ..scan
+        };
+        self.certainty_of(&scan, seen)
+    }
+
+    /// Without the places after the first where nothing has the name.
+    fn used_by(&self, module: &Found, name: &Name) -> Vec<Name> {
+        let mut places = module.seen_from_here(name);
+        let is_found = |name: &Name| self.found(name).is_some();
+        if places.first().is_some_and(is_found) {
+            places.retain(|name| self.known.get(name).is_none_or(Option::is_some));
+        }
+        places
     }
 }
 
@@ -178,16 +210,7 @@ impl Found {
 
     fn scan(&self) -> Scan {
         let source = self.definition.as_deref().unwrap_or_default();
-        let scan = Scanner::scan((source, &tokens(source)));
-        let here = |names: &BTreeSet<Name>| {
-            let names = names.iter().flat_map(|name| self.seen_from_here(name));
-            names.collect()
-        };
-        Scan {
-            sources: here(&scan.sources),
-            functions: here(&scan.functions),
-            ..scan
-        }
+        Scanner::scan((source, &tokens(source)))
     }
 
     /// Without a schema, the server looks in the one of the module and then in `dbo`.
@@ -217,7 +240,8 @@ impl Found {
         match self.sort {
             Sort::View | Sort::Function => {
                 let scan = self.scan();
-                scan.sources.into_iter().chain(scan.functions).collect()
+                let names = scan.sources.iter().chain(&scan.functions);
+                names.flat_map(|name| self.seen_from_here(name)).collect()
             }
             Sort::Table | Sort::Synonym(_) | Sort::Other => BTreeSet::new(),
         }

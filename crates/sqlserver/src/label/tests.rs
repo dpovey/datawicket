@@ -35,6 +35,18 @@ const MODULES: &[(&str, &str)] = &[
         "create function dbo.evil() returns int as begin exec xp_x; return 1 end",
     ),
     (
+        "newer",
+        "create view dbo.newer as select made_up_by_the_server(1) a",
+    ),
+    (
+        "latest",
+        "create view dbo.latest as with a as (select o.*, 1 b from orders o), c as (select a.* from a) select c.id from c",
+    ),
+    (
+        "ranked",
+        "create function dbo.ranked(@a int) returns @b table (id int) as begin declare @c int = 1; with d as (select o.* from orders o) insert into @b select d.id from d; return end",
+    ),
+    (
         "lines",
         "create function dbo.lines(@a int) returns table as return select * from orders where id = @a",
     ),

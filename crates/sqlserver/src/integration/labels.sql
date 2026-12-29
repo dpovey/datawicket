@@ -23,6 +23,10 @@ create function hidden_function() returns int with encryption as begin return 1 
 go
 create function lines(@a int) returns table as return select * from orders where id = @a;
 go
+create view latest as with a as (select o.*, 1 b from orders o), c as (select a.* from a) select c.id from c;
+go
+create function ranked(@a int) returns @b table (id int) as begin declare @c int = 1; with d as (select o.* from orders o) insert into @b select d.id from d; return end;
+go
 create view nested as select dbo.evil() a from open_orders;
 go
 create synonym traps for evil;

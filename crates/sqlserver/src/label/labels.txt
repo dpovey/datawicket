@@ -16,7 +16,10 @@ read | dbo.customers dbo.orders | select * from orders where exists (select 1 fr
 read | dbo.orders | select status, count(*), sum(total) from orders group by status having count(*) > 1
 read | dbo.orders | select rank() over (partition by status order by total) from orders
 read | dbo.orders | with a as (select * from orders), b (id) as (select id from a) select * from b
+read | dbo.orders | with a as (select * from orders), b as (select a.* from a) select b.*, 1 c from b
 read | dbo.orders | select top (10) * from orders with (nolock) order by id desc
+read | dbo.customers dbo.orders | select o.*, c.name from orders o join customers c on c.id = o.customer_id
+read | dbo.orders | select dbo.orders.*, [orders].* from dbo.orders
 read | dbo.orders | select * from orders (nolock)
 read | dbo.orders | select * from orders order by id offset 10 rows fetch next 10 rows only
 read | dbo.orders | select * from orders for json path, root('orders')
@@ -42,6 +45,12 @@ read | | print 'a'
 read | dbo.orders | select * from bills
 read | view:dbo.open_orders | select * from open_orders
 read | dbo.nowhere | select * from nowhere
+read | view:dbo.latest | select * from latest
+read | | select * from dbo.ranked(1) r
+read | | with nested as (select 1 a) select n.* from nested n
+
+# A name that `with` makes stands for something else before that
+high hidden_effects | view:dbo.nested | with a as (select * from nested), nested as (select 1 b) select * from a
 
 # What nobody can look into
 read | dbo.orders | select dbo.tax(total) from orders
@@ -51,6 +60,9 @@ read hidden_effects | far/shop/dbo/orders | select * from far.shop.dbo.orders
 read hidden_effects | dbo.orders | select o.details.value('(/a)[1]', 'int') from orders o
 read hidden_effects | dbo.orders | select o.place.STAsText() from orders o
 high hidden_effects | | select dbo.evil()
+high hidden_effects | | select made_up_by_the_server(1)
+high hidden_effects | | select * from made_up_by_the_server(1)
+high hidden_effects | view:dbo.newer | select * from newer
 high hidden_effects | | select dbo.hidden_function()
 high hidden_effects | | select dbo.compiled()
 high hidden_effects | | select dbo.traps()
