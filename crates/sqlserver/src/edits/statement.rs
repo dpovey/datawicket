@@ -79,7 +79,7 @@ impl Values for Parameters<'_> {
             return Ok("null".to_owned());
         }
         let parameter = self.bind(field.value)?;
-        Ok(column.assigned(&parameter))
+        column.assigned(&parameter)
     }
 
     fn is_unchanged(&mut self, field: Field<'_>) -> Result<String, SqlServerError> {

@@ -159,9 +159,17 @@ async fn table(edit: &RowEdit, client: &mut Client) -> Result<Table, SqlServerEr
         return Err(NOT_A_TABLE);
     }
     let table = Table::look_up(client, (Some(schema), name)).await?;
-    let table = table
-        .filter(|table| table.sort != Sort::View)
-        .ok_or(NOT_A_TABLE)?;
+    let table = table.ok_or(NOT_A_TABLE)?;
+    match table.sort {
+        Sort::Table => {}
+        Sort::View => return Err(NOT_A_TABLE),
+        // The server counts the rows that such a trigger was given, not those that it changed.
+        Sort::TableWithOwnRules => {
+            return Err(SqlServerError::NotEditable(
+                "editing a table with a trigger that runs instead of the change",
+            ));
+        }
+    }
     match &edit.change {
         RowChange::Insert { .. } => {}
         RowChange::Update { key, .. } => check_key(&table, key)?,

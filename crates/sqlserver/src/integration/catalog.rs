@@ -17,6 +17,8 @@ on_each_version!(
     indexes_and_constraints,
     definitions,
     a_foreign_key_keeps_what_it_does,
+    an_identity_can_be_very_large,
+    what_is_off_is_said,
     completion,
     with_few_rights
 );
@@ -177,7 +179,7 @@ async fn definitions(server: Server) {
             indexes
                 .unwrap()
                 .into_iter()
-                .map(|index| index.definition)
+                .map(|index| (index.definition, index.usable))
                 .collect()
         };
         assert_eq!(shape(was.indexes), shape(is.indexes));
@@ -189,6 +191,26 @@ async fn definitions(server: Server) {
     let tax = object((&server, ObjectKind::Function), ["dbo", "tax"]);
     let source = console.session.definition(&tax).await.unwrap().unwrap();
     assert!(source.starts_with("create function tax("), "{source}");
+}
+
+async fn an_identity_can_be_very_large(server: Server) {
+    let console = Console::open(&server).await;
+    let seed = "99999999999999999999999999999999999998";
+    let made = format!("create table wide (id decimal(38, 0) identity({seed}, 1))");
+    console.setup(&made).await;
+    let wide = table(&server, "wide");
+    let source = console.session.definition(&wide).await.unwrap().unwrap();
+    assert!(source.contains(&format!("identity({seed}, 1)")), "{source}");
+}
+
+async fn what_is_off_is_said(server: Server) {
+    let console = Console::open(&server).await;
+    let made = "create table items (id int, constraint positive check (id > 0)); \
+                alter table items nocheck constraint positive";
+    console.setup(made).await;
+    let items = table(&server, "items");
+    let source = console.session.definition(&items).await.unwrap().unwrap();
+    assert!(source.contains("that [positive] is off"), "{source}");
 }
 
 async fn a_foreign_key_keeps_what_it_does(server: Server) {

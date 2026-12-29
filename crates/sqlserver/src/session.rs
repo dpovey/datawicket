@@ -1,7 +1,10 @@
 use std::{
     collections::HashMap,
     num::NonZeroU64,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -41,6 +44,8 @@ const LABEL_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) struct SqlServerSession {
     connector: Arc<Connector>,
     server: ServerInfo,
+    /// A tab may read a filter in another way than a preview does, which has its own connection.
+    has_own_settings: AtomicBool,
     /// `None` once the session is closed.
     connections: Mutex<Option<Connections>>,
 }
@@ -76,6 +81,7 @@ impl SqlServerSession {
         Ok(Self {
             connector,
             server,
+            has_own_settings: AtomicBool::new(false),
             connections: Mutex::new(Some(connections)),
         })
     }
@@ -257,6 +263,9 @@ impl Session for SqlServerSession {
     async fn run(&self, request: RunRequest) -> Result<RunHandle, EngineError> {
         stay_in_place((request.database.as_deref(), request.schema.as_deref()))?;
         let channel = Channel::open().await.or(Err(EngineError::Lost))?;
+        if preview::may_change_settings(&request.source) {
+            self.has_own_settings.store(true, Ordering::Relaxed);
+        }
         self.queue((request, channel.outbox, Purpose::Run(channel.finished)))?;
         Ok(RunHandle {
             events: channel.events,
@@ -274,7 +283,13 @@ impl Session for SqlServerSession {
             changes.call(async |client| Ok(preview::preview(client, (&request, deadline)).await?));
         match timeout_at(deadline, preview).await {
             Err(_) => Ok(Preview::without_rows(Matched::Unknown)),
-            Ok(outcome) => Ok(outcome?),
+            Ok(outcome) => {
+                let shown = outcome?;
+                Ok(match self.has_own_settings.load(Ordering::Relaxed) {
+                    true => preview::with_other_settings(shown),
+                    false => shown,
+                })
+            }
         }
     }
 

@@ -18,8 +18,16 @@ pub(crate) struct Table {
     pub primary_key: Vec<String>,
     /// The primary key first, then the other columns that no two rows have in common.
     pub keys: Vec<Vec<String>>,
-    /// Whether a policy decides who sees which rows.
-    pub is_filtered: bool,
+    /// Why a change can touch fewer rows than it says.
+    pub exceptions: Vec<Exception>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Exception {
+    /// A policy decides who sees which rows.
+    Policy,
+    /// An index drops new rows that are there already, instead of refusing them.
+    DropsDuplicates,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +64,9 @@ pub(crate) fn with_types(sql: &str) -> String {
 /// other types, which take other conversions.
 const BASE_TYPE: &str = "case when t.is_user_defined = 1 and t.is_assembly_type = 0 \
      or t.name = 'sysname' then t.system_type_id else t.user_type_id end";
+
+const NO_VARIANT: SqlServerError =
+    SqlServerError::NotEditable("editing a table with a sql_variant");
 
 /// How a value of a type is written and compared.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -105,6 +116,12 @@ impl Table {
         let is_primary = keys.first().map(|row| row.flag(1)).transpose()?;
         let keys = read_keys(&keys)?;
         let primary_key = keys.first().filter(|_| is_primary == Some(true));
+        let exceptions = [
+            (about.flag(3)?, Exception::Policy),
+            (about.flag(4)?, Exception::DropsDuplicates),
+        ];
+        let exceptions = exceptions.into_iter().filter(|(is_there, _)| *is_there);
+        let exceptions = exceptions.map(|(_, exception)| exception).collect();
         Ok(Some(Self {
             id,
             sort: match (&*about.text(1)?, about.flag(2)?) {
@@ -116,7 +133,7 @@ impl Table {
             columns: readable,
             primary_key: primary_key.cloned().unwrap_or_default(),
             keys,
-            is_filtered: about.flag(3)?,
+            exceptions,
         }))
     }
 
@@ -220,13 +237,13 @@ impl TableColumn {
 
     /// For storing. The server refuses text and bytes that are too long only when nothing
     /// converts them first.
-    pub(crate) fn assigned(&self, parameter: &str) -> String {
-        match self.family() {
+    pub(crate) fn assigned(&self, parameter: &str) -> Result<String, SqlServerError> {
+        Ok(match self.family() {
+            // It would take the type of the parameter instead of the one it had.
+            Family::Variant => return Err(NO_VARIANT),
             Family::NarrowText | Family::WideText | Family::Bytes => parameter.to_owned(),
-            Family::AsText | Family::Object | Family::Variant | Family::Scalar => {
-                self.converted(parameter)
-            }
-        }
+            Family::AsText | Family::Object | Family::Scalar => self.converted(parameter),
+        })
     }
 
     /// True when the column cannot hold a letter of the text, and the server would store a `?`.
@@ -264,12 +281,12 @@ impl TableColumn {
             Family::NarrowText | Family::WideText => same_bytes(&column, &converted),
             Family::Bytes | Family::Object => same_bytes(&column, parameter),
             Family::AsText => same_bytes(&text(&column), &text(&converted)),
-            Family::Scalar => format!("{column} = {converted}"),
-            Family::Variant => {
-                return Err(SqlServerError::NotEditable(
-                    "editing a table with a sql_variant",
-                ));
+            // `=` takes the same moment in two time zones for equal.
+            Family::Scalar if self.base == "datetimeoffset" => {
+                format!("{} = {}", text(&column), text(&converted))
             }
+            Family::Scalar => format!("{column} = {converted}"),
+            Family::Variant => return Err(NO_VARIANT),
         })
     }
 }

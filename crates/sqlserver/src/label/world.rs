@@ -2,7 +2,10 @@ use std::collections::{BTreeSet, HashMap};
 
 use datawicket_core::catalog::{ObjectKind, ObjectRef};
 
-use super::scan::{EXECUTE_AS, Finding, Scan, Scanner};
+use super::{
+    scan::{EXECUTE_AS, Finding, Scan, Scanner},
+    words::{SYSTEM_ONLY_READ, is_in},
+};
 use crate::sql::{Name, NameReader, tokens};
 
 /// What names stand for, as the server says.
@@ -46,6 +49,37 @@ pub(super) enum Certainty {
     /// Most likely, but nobody could look.
     Unclear,
     MayDoAnything,
+}
+
+/// What reading some names does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Effects {
+    pub certainty: Certainty,
+    /// Keeps others waiting until the transaction ends, or takes a number from a sequence.
+    pub changes: bool,
+}
+
+impl Effects {
+    const fn of(certainty: Certainty) -> Self {
+        Self {
+            certainty,
+            changes: false,
+        }
+    }
+
+    fn and(self, other: Self) -> Self {
+        Self {
+            certainty: self.certainty.max(other.certainty),
+            changes: self.changes || other.changes,
+        }
+    }
+}
+
+/// How a statement uses a name. Only a function can be called.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Use {
+    Read,
+    Call,
 }
 
 impl World {
@@ -96,12 +130,12 @@ impl World {
     }
 
     /// Also looks inside the views and functions that a query uses.
-    pub(super) fn certainty(&self, scan: &Scan) -> Certainty {
+    pub(super) fn effects(&self, scan: &Scan) -> Effects {
         let mut functions = scan.functions.iter();
         if functions.any(|name| self.is_unknown_function((name, std::slice::from_ref(name)))) {
-            return Certainty::MayDoAnything;
+            return Effects::of(Certainty::MayDoAnything);
         }
-        self.certainty_of(scan, &mut BTreeSet::new())
+        self.effects_of(scan, &mut BTreeSet::new())
     }
 
     /// One that comes with the server, but that nobody here has heard of. Others need a schema,
@@ -110,46 +144,55 @@ impl World {
         name.schema.is_none() && places.iter().all(|place| self.found(place).is_none())
     }
 
-    fn certainty_of(&self, scan: &Scan, seen: &mut BTreeSet<Name>) -> Certainty {
-        let from_text = scan.findings.iter().map(|finding| finding.certainty());
-        let from_text = from_text.max().unwrap_or(Certainty::OnlyReads);
-        let names = scan.sources.iter().chain(&scan.functions);
-        names.fold(from_text, |certainty, name| {
-            certainty.max(self.certainty_of_name(name, seen))
+    fn effects_of(&self, scan: &Scan, seen: &mut BTreeSet<(Name, Use)>) -> Effects {
+        let from_text = scan.findings.iter().map(|finding| finding.effects());
+        let from_text = from_text.fold(Effects::of(Certainty::OnlyReads), Effects::and);
+        let sources = scan.sources.iter().map(|name| (name, Use::Read));
+        let functions = scan.functions.iter().map(|name| (name, Use::Call));
+        sources.chain(functions).fold(from_text, |effects, used| {
+            effects.and(self.effects_of_name(used, seen))
         })
     }
 
-    fn certainty_of_name(&self, name: &Name, seen: &mut BTreeSet<Name>) -> Certainty {
-        if name.is_temporary() || is_system(name) || !seen.insert(name.clone()) {
-            return Certainty::OnlyReads;
-        }
-        if name.server.is_some() {
-            return Certainty::Unclear;
-        }
-        let Some(known) = self.known.get(name) else {
-            return Certainty::MayDoAnything;
-        };
-        let Some(found) = known else {
+    fn effects_of_name(
+        &self,
+        (name, used): (&Name, Use),
+        seen: &mut BTreeSet<(Name, Use)>,
+    ) -> Effects {
+        let is_function = used == Use::Call && !is_in(SYSTEM_ONLY_READ, &name.name);
+        Effects::of(match self.known.get(name) {
+            _ if name.is_temporary() || !seen.insert((name.clone(), used)) => Certainty::OnlyReads,
+            // Through a synonym. A scan knows its own.
+            _ if is_system(name) && is_function => Certainty::MayDoAnything,
+            _ if is_system(name) => Certainty::OnlyReads,
+            _ if name.server.is_some() => Certainty::Unclear,
+            None => Certainty::MayDoAnything,
             // A query cannot use a table that is not there. With a schema, it can be a method of a
             // value.
-            return match name.schema {
-                Some(_) => Certainty::Unclear,
-                None => Certainty::OnlyReads,
-            };
-        };
-        match (&found.sort, &found.definition) {
+            Some(None) if name.schema.is_some() => Certainty::Unclear,
+            Some(None) => Certainty::OnlyReads,
+            Some(Some(found)) => return self.effects_of_object((found, used), seen),
+        })
+    }
+
+    fn effects_of_object(
+        &self,
+        (found, used): (&Found, Use),
+        seen: &mut BTreeSet<(Name, Use)>,
+    ) -> Effects {
+        Effects::of(match (&found.sort, &found.definition) {
             (Sort::Table, _) => Certainty::OnlyReads,
             (Sort::Synonym(_), _) => match found.stands_for() {
-                Some(base) => self.certainty_of_name(&base, seen),
+                Some(base) => return self.effects_of_name((&base, used), seen),
                 None => Certainty::MayDoAnything,
             },
             (Sort::View, None) => Certainty::Unclear,
-            (Sort::View | Sort::Function, Some(_)) => self.certainty_of_module(found, seen),
+            (Sort::View | Sort::Function, Some(_)) => return self.effects_of_module(found, seen),
             (Sort::Function, None) | (Sort::Other, _) => Certainty::MayDoAnything,
-        }
+        })
     }
 
-    fn certainty_of_module(&self, found: &Found, seen: &mut BTreeSet<Name>) -> Certainty {
+    fn effects_of_module(&self, found: &Found, seen: &mut BTreeSet<(Name, Use)>) -> Effects {
         let scan = found.scan();
         // The server lets a function change nothing but its own variables. It can only do more
         // through a procedure from outside the server, or on another server.
@@ -160,18 +203,26 @@ impl World {
         let mut functions = scan.functions.iter();
         let is_unknown = |name| self.is_unknown_function((name, &found.seen_from_here(name)));
         if executes || functions.any(is_unknown) {
-            return Certainty::MayDoAnything;
+            return Effects::of(Certainty::MayDoAnything);
         }
+        let is_query = |name: &Name| {
+            let places = found.seen_from_here(name);
+            scan.maybe_queries.contains(name)
+                && places
+                    .iter()
+                    .all(|place| matches!(self.known.get(place), Some(None)))
+        };
         let here = |names: &BTreeSet<Name>| {
-            let names = names.iter().flat_map(|name| self.used_by(found, name));
-            names.collect()
+            let names = names.iter().filter(|name| !is_query(name));
+            names.flat_map(|name| self.used_by(found, name)).collect()
         };
         let scan = Scan {
             sources: here(&scan.sources),
             functions: here(&scan.functions),
-            ..scan
+            findings: scan.findings.clone(),
+            ..Scan::default()
         };
-        self.certainty_of(&scan, seen)
+        self.effects_of(&scan, seen)
     }
 
     /// Without the places after the first where nothing has the name.
@@ -186,13 +237,16 @@ impl World {
 }
 
 impl Finding {
-    fn certainty(self) -> Certainty {
+    fn effects(self) -> Effects {
         match self {
-            Self::Unknown | Self::ReachesOutside | Self::UnknownFunction | Self::ReadsFiles => {
-                Certainty::MayDoAnything
+            Self::Unknown | Self::ReachesOutside | Self::UnknownFunction => {
+                Effects::of(Certainty::MayDoAnything)
             }
-            Self::MayBeMethod => Certainty::Unclear,
-            Self::Locks | Self::TakesFromSequence => Certainty::OnlyReads,
+            Self::Method => Effects::of(Certainty::Unclear),
+            Self::Locks | Self::TakesFromSequence => Effects {
+                certainty: Certainty::OnlyReads,
+                changes: true,
+            },
         }
     }
 }
@@ -260,10 +314,10 @@ impl Sort {
     }
 }
 
-/// What comes with the server only reads. Functions that read files are found by their names.
+/// What comes with this server. Its tables and views only read, and so do the functions in
+/// `SYSTEM_ONLY_READ`.
 pub(crate) fn is_system(name: &Name) -> bool {
     let schema = name.schema.as_deref().unwrap_or_default();
-    ["sys", "information_schema"]
-        .iter()
-        .any(|system| schema.eq_ignore_ascii_case(system))
+    let is_schema = |system: &&str| schema.eq_ignore_ascii_case(system);
+    name.server.is_none() && ["sys", "information_schema"].iter().any(is_schema)
 }

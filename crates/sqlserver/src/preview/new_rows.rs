@@ -5,7 +5,7 @@ use crate::{
     connection::Row,
     error::SqlServerError,
     sql::quoted,
-    table::{Table, TableColumn},
+    table::{Exception, Table, TableColumn},
 };
 
 impl Previewer<'_> {
@@ -52,10 +52,19 @@ impl Previewer<'_> {
         });
         let rows = rows.collect();
         Ok(Some(Preview {
-            matched: u64::try_from(new.rows.len()).map_or(Matched::Unknown, Matched::Exact),
+            matched: matched((new.rows.len(), &table)),
             columns: preview_columns(sample.columns),
             sample: rows,
         }))
+    }
+}
+
+fn matched((rows, table): (usize, &Table)) -> Matched {
+    let drops_some = table.exceptions.contains(&Exception::DropsDuplicates);
+    match u64::try_from(rows) {
+        Ok(count) if drops_some => Matched::Estimate(count),
+        Ok(count) => Matched::Exact(count),
+        Err(_) => Matched::Unknown,
     }
 }
 

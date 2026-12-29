@@ -31,4 +31,10 @@ create view nested as select dbo.evil() a from open_orders;
 go
 create synonym traps for evil;
 go
+create synonym files for sys.dm_os_file_exists;
+go
+create function query() returns int as begin exec xp_x; return 1 end;
+go
+create view locking as select * from orders with (tablockx, holdlock);
+go
 create procedure archive as delete from orders where id < 0;

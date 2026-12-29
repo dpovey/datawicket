@@ -8,6 +8,10 @@ select o.object_id, rtrim(o.type),
         select 1 from sys.security_predicates p
         join sys.security_policies y on y.object_id = p.object_id
         where p.target_object_id = o.object_id and y.is_enabled = 1
+    ) then 1 else 0 end,
+    case when exists (
+        select 1 from sys.indexes i
+        where i.object_id = o.object_id and i.ignore_dup_key = 1 and i.is_disabled = 0
     ) then 1 else 0 end
 from sys.objects o
 join sys.schemas s on s.schema_id = o.schema_id

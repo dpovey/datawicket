@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use super::lexer::{Token, tokens};
+use super::lexer::{Kind, Token, tokens};
 
 /// What is sent to the server in one go.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -8,6 +8,8 @@ pub(crate) struct Statement {
     pub range: Range<usize>,
     /// Of the whole source.
     pub tokens: Vec<Token>,
+    /// Whether it is a batch, which can hold any number of statements.
+    pub is_batch: bool,
 }
 
 /// Statements need nothing between them, so that is found out here. A batch where variables or
@@ -20,8 +22,13 @@ pub(crate) fn statements(source: &str) -> Vec<Statement> {
     let batches = tokens.split(|token| is_separator(source, token));
     batches
         .filter(|batch| !batch.is_empty())
-        .flat_map(|batch| Batch { source, batch }.statements())
+        .flat_map(|batch| Batch { source, batch }.pieces())
         .collect()
+}
+
+/// The token after the last one of the statement that starts with this one.
+pub(crate) fn end_of_statement((source, batch): (&str, &[Token]), start: usize) -> usize {
+    Batch { source, batch }.end(start)
 }
 
 /// `GO` on a line of its own. The server does not know it. The tools that send a script do.
@@ -55,6 +62,26 @@ enum Verb {
 }
 
 impl Batch<'_> {
+    fn pieces(&self) -> Vec<Statement> {
+        let statements = self.statements();
+        match statements.len() > 1 && self.looks_back() {
+            true => vec![self.whole()],
+            false => statements,
+        }
+    }
+
+    /// Whether it asks about the statement before, which the server only knows within a batch.
+    /// The questions that labels need would also come in between.
+    fn looks_back(&self) -> bool {
+        self.batch.iter().any(|token| {
+            let words = ["scope_identity", "rowcount_big", "@@rowcount", "@@error"];
+            matches!(token.kind, Kind::Word | Kind::Variable)
+                && words
+                    .iter()
+                    .any(|word| token.text(self.source).eq_ignore_ascii_case(word))
+        })
+    }
+
     fn statements(&self) -> Vec<Statement> {
         let mut statements = vec![];
         let mut start = 0;
@@ -64,7 +91,7 @@ impl Batch<'_> {
                 continue;
             }
             if self.ties_the_batch(start) {
-                return vec![self.statement(0..self.batch.len())];
+                return vec![self.whole()];
             }
             let end = match self.is_module(start) {
                 true => self.batch.len(),
@@ -76,6 +103,13 @@ impl Batch<'_> {
         statements
     }
 
+    fn whole(&self) -> Statement {
+        Statement {
+            is_batch: true,
+            ..self.statement(0..self.batch.len())
+        }
+    }
+
     fn statement(&self, tokens: Range<usize>) -> Statement {
         let tokens = self.batch[tokens].to_vec();
         let start = tokens.first().map_or(0, |token| token.range.start);
@@ -83,6 +117,7 @@ impl Batch<'_> {
         Statement {
             range: start..end,
             tokens,
+            is_batch: false,
         }
     }
 
@@ -307,6 +342,18 @@ mod tests {
             &["select * from t with (nolock)"],
         ),
         ("grant select on t to a", &["grant select on t to a"]),
+        (
+            "insert t values (1); select scope_identity()\ngo\nselect 1; select 2",
+            &[
+                "insert t values (1); select scope_identity()",
+                "select 1",
+                "select 2",
+            ],
+        ),
+        (
+            "delete t select @@ROWCOUNT",
+            &["delete t select @@ROWCOUNT"],
+        ),
         (
             "drop table if exists t; create table t (a int); select 1",
             &[

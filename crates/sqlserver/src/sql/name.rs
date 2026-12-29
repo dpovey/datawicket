@@ -15,6 +15,11 @@ impl Name {
         self.name.starts_with('#')
     }
 
+    /// Whether it has only one part, so that it can be an alias.
+    pub(crate) fn is_plain(&self) -> bool {
+        self.schema.is_none() && self.database.is_none() && self.server.is_none()
+    }
+
     /// As in the source, without the quotes.
     pub(crate) fn shown(&self) -> String {
         let schema = match (&self.schema, &self.database) {

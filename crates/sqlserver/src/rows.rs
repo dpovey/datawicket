@@ -84,13 +84,22 @@ pub(crate) async fn next_chunk(client: &mut Client, budget: Budget) -> Result<Ch
 
 /// Without what every value takes in memory.
 fn content_bytes(value: &Value) -> usize {
-    let fixed = size_of::<Value>();
-    let at_least = if *value == Value::Null {
-        0
-    } else {
-        size_of::<u32>()
+    let at_least = match value {
+        Value::Null => 0,
+        Value::Int64(_) | Value::Double(_) | Value::Time(_) | Value::Timestamp(_) => 8,
+        Value::Uuid(_) | Value::TimestampTz(_) | Value::ObjectId(_) => 16,
+        Value::Bool(_)
+        | Value::Int32(_)
+        | Value::Date(_)
+        | Value::Decimal(_)
+        | Value::Text(_)
+        | Value::Json(_)
+        | Value::Bytes(_)
+        | Value::Array(_)
+        | Value::Document(_)
+        | Value::Tagged { .. } => 4,
     };
-    (value.size() - fixed).max(at_least)
+    (value.size() - size_of::<Value>()).max(at_least)
 }
 
 #[cfg(test)]
@@ -115,6 +124,19 @@ mod tests {
         let ten_bytes = budget(5, Some(10)).spend(10).unwrap();
         assert_eq!(ten_bytes.spend(1), None);
         assert_eq!(budget(5, Some(10)).spend(11), None);
+    }
+
+    #[test]
+    fn a_value_of_fixed_length_counts_whole() {
+        for (value, bytes) in [
+            (Value::Null, 0),
+            (Value::Int32(1), 4),
+            (Value::Int64(1), 8),
+            (Value::Uuid(uuid::Uuid::nil()), 16),
+            (Value::Text("a".repeat(9)), 9),
+        ] {
+            assert_eq!(content_bytes(&value), bytes, "{value:?}");
+        }
     }
 
     #[test]

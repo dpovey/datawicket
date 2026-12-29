@@ -112,8 +112,18 @@ pub(super) const NOT_AN_ALIAS: &[&str] = &[
     "with",
 ];
 
+/// Not reserved, unlike the other keywords here, so a table or its alias can have such a name.
+pub(super) const NAMES_TOO: &[&str] = &["apply", "output", "using"];
+
 /// Locks that others wait for, until the transaction ends.
-pub(super) const LOCKS: &[&str] = &["holdlock", "serializable", "tablockx", "updlock", "xlock"];
+pub(super) const LOCKS: &[&str] = &[
+    "holdlock",
+    "repeatableread",
+    "serializable",
+    "tablockx",
+    "updlock",
+    "xlock",
+];
 
 /// Functions whose answer is another one each time.
 pub(super) const CHANGING: &[&str] = &[
@@ -160,9 +170,6 @@ const ABOUT_THE_SESSION: &[&str] = &[
     "user_name",
 ];
 
-/// Methods of `xml` values, which are called like functions in a schema.
-pub(super) const XML_METHODS: &[&str] = &["exist", "nodes", "query", "value"];
-
 /// Types with functions of their own, as in `geography::Point(…)`.
 pub(super) const TYPES_WITH_FUNCTIONS: &[&str] = &["geography", "geometry", "hierarchyid"];
 
@@ -197,6 +204,7 @@ pub(super) const ONLY_READ: &[&str] = &[
     "certproperty",
     "changetable",
     "char",
+    "character",
     "charindex",
     "checksum",
     "checksum_agg",
@@ -473,6 +481,65 @@ pub(super) const ONLY_READ: &[&str] = &[
     "year",
 ];
 
+/// Functions in the schema `sys` that only read what the server knows. Others read files, also
+/// from a share on another machine.
+pub(super) const SYSTEM_ONLY_READ: &[&str] = &[
+    "dm_db_column_store_redirected_lobs",
+    "dm_db_database_page_allocations",
+    "dm_db_incremental_stats_properties",
+    "dm_db_index_operational_stats",
+    "dm_db_index_physical_stats",
+    "dm_db_log_info",
+    "dm_db_log_stats",
+    "dm_db_missing_index_columns",
+    "dm_db_objects_disabled_on_compatibility_level_change",
+    "dm_db_page_info",
+    "dm_db_stats_histogram",
+    "dm_db_stats_properties",
+    "dm_exec_cached_plan_dependent_objects",
+    "dm_exec_cursors",
+    "dm_exec_input_buffer",
+    "dm_exec_plan_attributes",
+    "dm_exec_query_plan",
+    "dm_exec_query_plan_stats",
+    "dm_exec_query_statistics_xml",
+    "dm_exec_sql_text",
+    "dm_exec_text_query_plan",
+    "dm_exec_xml_handles",
+    "dm_fts_index_keywords",
+    "dm_fts_index_keywords_by_document",
+    "dm_fts_index_keywords_by_property",
+    "dm_fts_index_keywords_position_by_document",
+    "dm_fts_parser",
+    "dm_io_virtual_file_stats",
+    "dm_os_volume_stats",
+    "dm_sql_referenced_entities",
+    "dm_sql_referencing_entities",
+    "fn_builtin_permissions",
+    "fn_cdc_decrement_lsn",
+    "fn_cdc_get_column_ordinal",
+    "fn_cdc_get_max_lsn",
+    "fn_cdc_get_min_lsn",
+    "fn_cdc_has_column_changed",
+    "fn_cdc_increment_lsn",
+    "fn_cdc_is_bit_set",
+    "fn_cdc_map_lsn_to_time",
+    "fn_cdc_map_time_to_lsn",
+    "fn_get_sql",
+    "fn_hadr_backup_is_preferred_replica",
+    "fn_hadr_is_primary_replica",
+    "fn_helpcollations",
+    "fn_listextendedproperty",
+    "fn_my_permissions",
+    "fn_physloccracker",
+    "fn_physlocformatter",
+    "fn_sqlvarbasetostr",
+    "fn_stmt_sql_handle_from_sql_stmt",
+    "fn_varbintohexstr",
+    "fn_varbintohexsubstring",
+    "fn_virtualfilestats",
+];
+
 /// Whether it gives another answer each time.
 pub(crate) fn is_changing(word: &str) -> bool {
     is_in(CHANGING, word)
@@ -486,4 +553,9 @@ pub(crate) fn depends_on_the_moment(function: &str) -> bool {
 
 pub(super) fn is_in(words: &[&str], word: &str) -> bool {
     words.iter().any(|known| known.eq_ignore_ascii_case(word))
+}
+
+/// Whether two names differ, but only in the case of their letters.
+pub(super) fn is_other_case((left, right): (&str, &str)) -> bool {
+    left != right && left.to_lowercase() == right.to_lowercase()
 }

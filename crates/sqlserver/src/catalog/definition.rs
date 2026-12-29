@@ -44,6 +44,7 @@ async fn table(client: &mut Client, object: &ObjectRef) -> Result<String, Catalo
         parts.push(named((&check.name, &check.definition)));
     }
     let mut after = vec![];
+    let mut disabled = vec![];
     let indexed = index_columns(client, id).await?;
     for columns in indexed.chunk_by(|(left, _), (right, _)| left == right) {
         let rows: Vec<_> = columns.iter().map(|(_, row)| row).collect();
@@ -51,6 +52,10 @@ async fn table(client: &mut Client, object: &ObjectRef) -> Result<String, Catalo
         match key(&rows)? {
             Some(key) => parts.push(named((&index.name, &key))),
             None => after.push(index.definition),
+        }
+        if !index.usable {
+            let (index, table) = (quoted(&index.name), name(object));
+            disabled.push(format!("alter index {index} on {table} disable"));
         }
     }
     let keys = foreign_keys(client, id).await?;
@@ -65,7 +70,7 @@ async fn table(client: &mut Client, object: &ObjectRef) -> Result<String, Catalo
         name(object),
         parts.join(",\n    ")
     );
-    let statements = [create].into_iter().chain(after);
+    let statements = [create].into_iter().chain(after).chain(disabled);
     let statements = statements.map(|statement| format!("{statement};\n"));
     Ok(note.into_iter().chain(statements).collect())
 }

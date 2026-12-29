@@ -11,6 +11,8 @@ use url::Url;
 pub(crate) const SCHEMES: &[&str] = &["sqlserver", "mssql"];
 pub(crate) const DEFAULT_PORT: u16 = 1433;
 const ENCRYPT: &str = "encrypt";
+/// As in `trustStorePassword`, `AADSecurePrincipalSecret` and `keyVaultProviderClientKey`.
+const SECRETS: &[&str] = &["password", "secret", "token", "providerclientkey"];
 
 /// `sqlserver://user:password@host:1433/database?encrypt=true`, and `?database=` as Microsoft's
 /// own tools write it.
@@ -30,6 +32,10 @@ pub(crate) fn parse(text: &str) -> Result<ParsedUrl, SpecError> {
     };
     for (key, value) in url.query_pairs() {
         parts.take((&key, value.into_owned()))?;
+    }
+    if parts.encrypt.as_deref() == Some("strict") {
+        let strict = (ENCRYPT.to_owned(), "strict".to_owned());
+        parts.options.push(strict);
     }
     Ok(ParsedUrl {
         tls: tls((&parts, &host))?,
@@ -88,17 +94,13 @@ impl Parts {
                 self.certificate = Some(value).filter(|path| !path.is_empty());
             }
             "server" | "datasource" | "port" => return Err(SpecError::UnknownUrl),
-            "accesstoken" => return Err(SpecError::EmbeddedCredentials),
+            // Those of Microsoft's other drivers. Options are saved as plain text.
+            key if SECRETS.iter().any(|secret| key.contains(secret)) => {
+                return Err(SpecError::EmbeddedCredentials);
+            }
             _ => self.options.push((key.to_owned(), value)),
         }
-        if self.encrypt.as_deref() == Some("strict") && !self.has_option(ENCRYPT) {
-            self.options.push((ENCRYPT.to_owned(), "strict".to_owned()));
-        }
         Ok(())
-    }
-
-    fn has_option(&self, name: &str) -> bool {
-        option(&self.options, name).is_some()
     }
 }
 
@@ -220,6 +222,33 @@ mod tests {
     }
 
     #[test]
+    fn the_last_word_on_encryption_counts() {
+        for (query, expected) in [
+            ("encrypt=strict", true),
+            ("encrypt=true&encrypt=strict", true),
+            ("encrypt=strict&encrypt=true", false),
+        ] {
+            let parsed = parse(&format!("sqlserver://db.shop.example/shop?{query}")).unwrap();
+            assert_eq!(is_strict(&parsed.target), expected, "{query}");
+        }
+    }
+
+    #[test]
+    fn secrets_are_not_saved_as_options() {
+        for option in [
+            "accessToken",
+            "trustStorePassword",
+            "client Key Password",
+            "AADSecurePrincipalSecret",
+            "keyVaultProviderClientKey",
+        ] {
+            let url = format!("sqlserver://localhost/shop?{option}=a");
+            let refused = parse(&url).unwrap_err();
+            assert_eq!(refused, SpecError::EmbeddedCredentials, "{option}");
+        }
+    }
+
+    #[test]
     fn refused_urls() {
         for (url, expected) in [
             ("postgres://localhost/shop", SpecError::UnknownUrl),
@@ -236,10 +265,6 @@ mod tests {
             (
                 "sqlserver://localhost/shop?server=other",
                 SpecError::UnknownUrl,
-            ),
-            (
-                "sqlserver://localhost/shop?accessToken=a",
-                SpecError::EmbeddedCredentials,
             ),
         ] {
             assert_eq!(parse(url).unwrap_err(), expected, "{url}");

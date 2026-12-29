@@ -13,6 +13,9 @@ use super::{
 
 on_each_version!(
     several_results,
+    a_question_about_the_statement_before,
+    leaving_a_read_only_run,
+    a_lookup_that_takes_too_long,
     limits,
     a_change_beyond_the_limit_still_happens,
     prints_and_warnings,
@@ -42,6 +45,18 @@ async fn several_results(server: Server) {
     );
     let names: Vec<_> = outcome.columns.iter().map(|column| &*column.name).collect();
     assert_eq!(names, ["b", "c"]);
+}
+
+/// The server forgets these at the end of a batch, and a lookup in between would answer them.
+async fn a_question_about_the_statement_before(server: Server) {
+    let console = Console::open(&server).await;
+    console
+        .setup("create table orders (id int identity(7, 1), total int)")
+        .await;
+    let source = "insert orders values (1); select cast(scope_identity() as int)";
+    assert_eq!(console.rows(source).await, [[Value::Int32(7)]]);
+    let source = "insert orders values (1), (2); select @@rowcount";
+    assert_eq!(console.rows(source).await, [[Value::Int32(2)]]);
 }
 
 async fn limits(server: Server) {
@@ -221,6 +236,31 @@ async fn read_only(server: Server) {
     let result = read_only("select 1").await.result;
     assert!(matches!(result, Err(EngineError::Unsupported(_))));
     assert_eq!(console.value("select @@trancount").await, Value::Int32(1));
+}
+
+async fn leaving_a_read_only_run(server: Server) {
+    let console = Console::open(&server).await;
+    console.setup("set xact_abort on").await;
+    let mut request = console.request(MANY);
+    request.limits.rows = NonZeroU64::MIN;
+    request.read_only = true;
+    let outcome = console.run_request(request).await;
+    assert!(outcome.result.unwrap().truncated);
+}
+
+/// The transaction is gone then, which a time limit alone would not say.
+async fn a_lookup_that_takes_too_long(server: Server) {
+    let console = Console::open(&server).await;
+    let theirs = console.other_tab();
+    theirs
+        .setup("begin tran; create table orders (id int)")
+        .await;
+    console.setup("begin tran").await;
+    let mut request = console.request("select * from orders");
+    request.limits.time = std::time::Duration::from_millis(500);
+    let outcome = console.run_request(request).await;
+    assert_eq!(outcome.result, Err(EngineError::Lost));
+    assert_eq!(console.value("select @@trancount").await, Value::Int32(0));
 }
 
 /// Under `xact_abort`, a cancelled read takes the transaction with it.

@@ -23,6 +23,8 @@ on_each_version!(
     values_that_are_only_nearly_equal,
     rows_without_a_key,
     triggers,
+    values_of_any_type,
+    the_same_moment_elsewhere,
     values_the_column_refuses,
     names_that_need_quotes,
     the_gate_sees_what_the_user_saw,
@@ -247,13 +249,45 @@ async fn triggers(server: Server) {
     console
         .setup("create trigger watch on orders instead of update as return")
         .await;
-    let result = console.save(vec![close((&server, 2))]).await;
+    // The server counts the rows that the trigger was given, so this would look saved.
+    assert!(is_unsupported(
+        &console.save(vec![close((&server, 2))]).await
+    ));
     assert_eq!(
         console.statuses().await,
         [text("closed"), text("open"), text("open")]
     );
-    // The server counts the rows that the trigger was given.
-    assert!(result.is_ok() || result == conflict(0));
+}
+
+async fn values_of_any_type(server: Server) {
+    let console = Console::open(&server).await;
+    console
+        .setup("create table facts (id int primary key, fact sql_variant); insert facts values (1, null)")
+        .await;
+    let place = (table(&server, "facts"), 1);
+    let change = update(place, ("fact", Value::Null, Value::Int32(1)));
+    assert!(is_unsupported(&console.save(vec![change]).await));
+}
+
+/// The server's own `=` compares the moments.
+async fn the_same_moment_elsewhere(server: Server) {
+    let console = Console::open(&server).await;
+    console
+        .setup("create table visits (id int primary key, at datetimeoffset); insert visits values (1, '2026-01-02 10:00 +10:00')")
+        .await;
+    let read = console.value("select at from visits").await;
+    let change = || {
+        let place = (table(&server, "visits"), 1);
+        update(place, ("at", read.clone(), Value::Null))
+    };
+    console
+        .setup("update visits set at = '2026-01-02 00:00 +00:00'")
+        .await;
+    assert_eq!(console.save(vec![change()]).await, conflict(0));
+    console
+        .setup("update visits set at = '2026-01-02 10:00 +10:00'")
+        .await;
+    assert_eq!(console.save(vec![change()]).await, Ok(()));
 }
 
 async fn values_the_column_refuses(server: Server) {

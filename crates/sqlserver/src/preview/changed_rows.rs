@@ -7,7 +7,7 @@ use super::{
 use crate::{
     connection::Row,
     error::SqlServerError,
-    table::{Table, TableColumn},
+    table::{Exception, Table, TableColumn},
 };
 
 /// A column of the sample, and what an `update` puts in it.
@@ -61,7 +61,9 @@ impl Previewer<'_> {
                 None => Matched::Unknown,
                 Some(count) if changed.is_changing || uses_views => Matched::WhenCounted(count),
                 // A policy may show rows that another one does not let the statement change.
-                Some(count) if table.is_filtered => Matched::Estimate(count),
+                Some(count) if table.exceptions.contains(&Exception::Policy) => {
+                    Matched::Estimate(count)
+                }
                 Some(count) => Matched::Exact(count),
             },
             columns: shown,

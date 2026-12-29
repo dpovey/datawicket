@@ -4,7 +4,7 @@ select db_name(), s.name, o.name, rtrim(o.type), o.object_id,
     case when alias.is_alias = 1 then quotename(type_schema.name) + '.' + quotename(t.name) else written.name end,
     c.is_nullable,
     case
-        when c.is_identity = 1 then concat('identity(', cast(i.seed_value as bigint), ', ', cast(i.increment_value as bigint), ')')
+        when c.is_identity = 1 then concat('identity(', cast(i.seed_value as decimal(38, 0)), ', ', cast(i.increment_value as decimal(38, 0)), ')')
         when c.is_computed = 1 then concat('as ', computed.definition, case when computed.is_persisted = 1 then ' persisted' end)
         else d.definition
     end,

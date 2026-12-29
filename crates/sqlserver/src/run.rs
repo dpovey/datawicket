@@ -153,7 +153,8 @@ impl Runner<'_> {
     async fn look_up(&mut self, statements: &[Parsed<'_>]) -> Result<World, SqlServerError> {
         let limit = self.time_left.min(CONNECT_TIMEOUT);
         let world = timeout(limit, learn(&mut self.connection.client, statements)).await;
-        world.or(Err(SqlServerError::TimedOut))?
+        // The connection goes, and with it an open transaction.
+        world.or(Err(SqlServerError::Lost))?
     }
 
     /// The server has no transactions that only read, so a label has to do.
@@ -210,6 +211,8 @@ impl Runner<'_> {
             });
         }
         self.pass_on_messages().await;
+        // One that is only there for a read-only run ends with it anyway.
+        let had_transaction = had_transaction && !self.request.read_only;
         let is_gone = had_transaction && !self.connection.client.tds.has_active_transaction();
         match outcome {
             Ok(_) if is_gone && statement.1 == Risk::Read => Err(SqlServerError::RolledBack),

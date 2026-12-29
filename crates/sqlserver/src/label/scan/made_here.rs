@@ -1,7 +1,7 @@
 use std::ops::Range;
 
-use super::Scanner;
-use crate::sql::Name;
+use super::{super::words::is_other_case, Scanner};
+use crate::sql::{Name, end_of_statement};
 
 /// A name from `with a (b) as (…)`.
 pub(super) struct MadeHere {
@@ -10,6 +10,13 @@ pub(super) struct MadeHere {
     pub defined_at: usize,
     /// The tokens among which the name stands for this. Before them it is something else.
     scope: Range<usize>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Spelling {
+    Same,
+    /// Whether that is the same name depends on the database.
+    OtherCase,
 }
 
 impl Scanner<'_> {
@@ -39,9 +46,11 @@ impl Scanner<'_> {
                 return;
             }
             // Not before there is such a name, because `with (nolock)` can be there many times.
-            let end = *end.get_or_insert_with(|| self.end_of_statement(at));
+            let end =
+                *end.get_or_insert_with(|| end_of_statement((self.source, self.tokens), with));
+            self.scan.queries.insert(name.name.clone());
             self.made_here.push(MadeHere {
-                name: name.name.to_lowercase(),
+                name: name.name,
                 defined_at,
                 scope: at + 1..end,
             });
@@ -52,15 +61,14 @@ impl Scanner<'_> {
         }
     }
 
-    fn end_of_statement(&self, start: usize) -> usize {
-        let end = (start..self.tokens.len()).find(|at| self.is_symbol(*at, ';'));
-        end.unwrap_or(self.tokens.len())
-    }
-
-    pub(super) fn is_made_here(&self, at: usize, name: &Name) -> bool {
-        let lower = name.name.to_lowercase();
-        let mut made = self.made_here.iter();
-        name.schema.is_none() && made.any(|made| made.scope.contains(&at) && made.name == lower)
+    pub(super) fn made_here(&self, at: usize, name: &Name) -> Option<Spelling> {
+        let here = self.made_here.iter();
+        let mut here = here.filter(|made| name.is_plain() && made.scope.contains(&at));
+        if here.clone().any(|made| made.name == name.name) {
+            return Some(Spelling::Same);
+        }
+        here.any(|made| is_other_case((&made.name, &name.name)))
+            .then_some(Spelling::OtherCase)
     }
 
     fn after_parentheses(&self, start: usize) -> usize {

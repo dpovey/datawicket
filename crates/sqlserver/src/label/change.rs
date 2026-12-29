@@ -4,7 +4,7 @@ use datawicket_core::operation::{Risk, Trait};
 
 use super::{
     Parsed, Verdict,
-    words::{CHANGING, NOT_AN_ALIAS, NOT_IN_A_READ, is_in},
+    words::{CHANGING, NOT_AN_ALIAS, NOT_IN_A_READ, is_in, is_other_case},
     world::World,
 };
 use crate::sql::{Kind, Name, NameReader, Token};
@@ -86,8 +86,17 @@ impl Parsed<'_> {
         if self.has_other_words(verb) {
             return self.script();
         }
+        let Changed {
+            mut tables,
+            is_certain,
+        } = self.changed((target, world));
         let mut traits = BTreeSet::new();
-        if world.has_side_effects(target, verb) {
+        let has_side_effects = |table| world.has_side_effects(table, verb);
+        let mut filled = self.scan.filled.iter();
+        if !is_certain
+            || tables.iter().any(has_side_effects)
+            || filled.any(|table| world.has_side_effects(table, "insert"))
+        {
             traits.insert(Trait::HiddenEffects);
         }
         let mut risk = Risk::Change;
@@ -100,15 +109,53 @@ impl Parsed<'_> {
             "delete" => " from",
             _ => "",
         };
-        self.with_certainty((
+        let summary = tables.first().unwrap_or(target).shown();
+        tables.extend(self.scan.filled.iter().cloned());
+        self.with_effects((
             Verdict {
-                summary: format!("{verb}{preposition} {}", target.shown()),
+                summary: format!("{verb}{preposition} {summary}"),
                 risk,
                 traits,
-                names: vec![target.clone()],
+                names: tables,
             },
             world,
         ))
+    }
+
+    /// Finds the table in `update o set … from orders o`.
+    fn changed(&self, (target, world): (&Name, &World)) -> Changed {
+        let aliases = || {
+            let aliases = self.scan.aliases.iter();
+            aliases.filter(|_| target.is_plain())
+        };
+        if let Some((_, table)) = aliases().find(|(alias, _)| *alias == target.name) {
+            return self.table_or_query((table, world));
+        }
+        let mut similar = aliases().filter(|(alias, _)| is_other_case((alias, &target.name)));
+        let Some((_, table)) = similar.next() else {
+            return self.table_or_query((target, world));
+        };
+        let mut changed = self.table_or_query((table, world));
+        // Only the server knows whether that is another name to this database.
+        if world.found(target).is_some() {
+            changed.tables.push(target.clone());
+            changed.is_certain = false;
+        }
+        changed
+    }
+
+    fn table_or_query(&self, (name, world): (&Name, &World)) -> Changed {
+        let queries = &self.scan.queries;
+        let is_query = name.is_plain() && queries.contains(&name.name);
+        let may_be_query = name.is_plain()
+            && queries
+                .iter()
+                .any(|query| is_other_case((query, &name.name)));
+        let is_table = !is_query && (!may_be_query || world.found(name).is_some());
+        Changed {
+            tables: is_table.then(|| name.clone()).into_iter().collect(),
+            is_certain: !is_query && !may_be_query,
+        }
     }
 
     /// Such as `update statistics`, or a table on another server.
@@ -139,11 +186,15 @@ impl Parsed<'_> {
             "merge" => self.clause(("on", "when")),
             _ => self.clause(("where", "option")),
         };
-        let by_source = (0..self.tokens.len()).any(|at| {
-            let words = ["by", "source", "then"];
-            (0..3).all(|next| self.word(at + next) == words[next])
+        let mut others = (0..self.tokens.len()).filter(|at| {
+            // `when not matched by source and o.id > 1 then`
+            self.word(*at) == "by" && self.word(at + 1) == "source"
         });
-        filter.is_some_and(|filter| self.names_a_column(filter)) && !by_source
+        let is_filtered = |start: usize| {
+            let end = (start..self.tokens.len()).find(|at| self.word(*at) == "then");
+            self.names_a_column(start + 2..end.unwrap_or(start + 2))
+        };
+        filter.is_some_and(|filter| self.names_a_column(filter)) && others.all(is_filtered)
     }
 
     /// From one keyword to another one, outside of parentheses.
@@ -164,6 +215,18 @@ impl Parsed<'_> {
         Some(from?..self.tokens.len())
     }
 
+    /// Also a collation.
+    fn is_type_or_unit(&self, at: usize) -> bool {
+        let Some(before) = at.checked_sub(1) else {
+            return false;
+        };
+        let is_first = self.tokens[before].is_symbol('(')
+            && before
+                .checked_sub(1)
+                .is_some_and(|function| is_in(FIRST_IS_NO_VALUE, &self.word(function)));
+        is_first || matches!(&*self.word(before), "as" | "collate")
+    }
+
     /// `where 1 = 1` leaves nothing out.
     fn names_a_column(&self, clause: Range<usize>) -> bool {
         clause.into_iter().any(|at| {
@@ -177,6 +240,7 @@ impl Parsed<'_> {
                 Kind::Word => {
                     let word = token.text(self.source);
                     !is_called
+                        && !self.is_type_or_unit(at)
                         && !is_in(NOT_COLUMNS, word)
                         && !is_in(NOT_AN_ALIAS, word)
                         && !is_in(CHANGING, word)
@@ -188,6 +252,26 @@ impl Parsed<'_> {
         })
     }
 }
+
+/// What a statement changes.
+struct Changed {
+    /// Empty for a query that the statement makes itself, which leads to a table or several.
+    tables: Vec<Name>,
+    is_certain: bool,
+}
+
+/// Functions whose first argument is no value, as in `convert(int, a)` and `datepart(year, a)`.
+const FIRST_IS_NO_VALUE: &[&str] = &[
+    "convert",
+    "date_bucket",
+    "dateadd",
+    "datediff",
+    "datediff_big",
+    "datename",
+    "datepart",
+    "datetrunc",
+    "try_convert",
+];
 
 /// Keywords of a condition.
 const NOT_COLUMNS: &[&str] = &[

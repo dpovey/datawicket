@@ -1,11 +1,11 @@
+mod calls;
 mod made_here;
 
 use std::collections::BTreeSet;
 
-use self::made_here::MadeHere;
+use self::made_here::{MadeHere, Spelling};
 use super::words::{
-    AFTER_TABLES, LOCKS, NOT_AN_ALIAS, NOT_IN_A_READ, ONLY_READ, REACH_OUTSIDE,
-    TYPES_WITH_FUNCTIONS, XML_METHODS, is_in,
+    AFTER_TABLES, LOCKS, NAMES_TOO, NOT_AN_ALIAS, NOT_IN_A_READ, REACH_OUTSIDE, is_in,
 };
 use crate::sql::{Kind, Name, NameReader, Token};
 
@@ -16,7 +16,15 @@ pub(super) struct Scan {
     pub sources: BTreeSet<Name>,
     /// Functions that are not built in.
     pub functions: BTreeSet<Name>,
+    /// Of the statement itself, not of the queries inside it.
     pub aliases: Vec<(String, Name)>,
+    /// What the statement calls its own queries.
+    pub queries: BTreeSet<String>,
+    /// Some of `sources`. Without a table of that name, each is one of `queries` with letters in
+    /// another case.
+    pub maybe_queries: BTreeSet<Name>,
+    /// Where `output … into` puts rows.
+    pub filled: BTreeSet<Name>,
     /// Keywords that a query does not have, in lower case and in order.
     pub other_words: Vec<String>,
     pub findings: BTreeSet<Finding>,
@@ -27,11 +35,10 @@ pub(super) enum Finding {
     /// Something in it may mean anything.
     Unknown,
     ReachesOutside,
-    /// A function that is neither built in nor in a schema, so that nobody can look it up.
+    /// A function that comes with the server, but that nobody here has heard of.
     UnknownFunction,
-    /// A method of a value looks like this, and so does a function in a schema.
-    MayBeMethod,
-    ReadsFiles,
+    /// A method of a value.
+    Method,
     Locks,
     TakesFromSequence,
 }
@@ -65,6 +72,8 @@ pub(super) struct Scanner<'a> {
     source: &'a str,
     tokens: &'a [Token],
     frames: Vec<Frame>,
+    /// How many frames there are around the outermost query inside the statement.
+    query_inside: Option<usize>,
     made_here: Vec<MadeHere>,
     scan: Scan,
 }
@@ -75,6 +84,7 @@ impl<'a> Scanner<'a> {
             source,
             tokens,
             frames: vec![Frame::default()],
+            query_inside: None,
             made_here: vec![],
             scan: Scan::default(),
         };
@@ -156,6 +166,8 @@ impl<'a> Scanner<'a> {
             }
             ')' => {
                 self.frames.pop();
+                let around = self.frames.len();
+                self.query_inside = self.query_inside.filter(|depth| *depth <= around);
             }
             ',' if *self.top() == Frame::Tables => *self.top() = Frame::TableNext,
             _ => {}
@@ -187,16 +199,37 @@ impl<'a> Scanner<'a> {
             return used;
         }
         if !is_table {
+            self.name_of_a_query(at, name);
             return used;
         }
         let alias = self.alias(at + used);
-        if let Some((alias, _)) = &alias {
+        if let Some((alias, _)) = &alias
+            && self.query_inside.is_none()
+        {
             self.scan.aliases.push((alias.clone(), name.clone()));
         }
-        if !self.is_made_here(at, &name) {
-            self.scan.sources.insert(name);
-        }
+        self.source(at, name);
         used + alias.map_or(0, |(_, used)| used)
+    }
+
+    fn source(&mut self, at: usize, name: Name) {
+        match self.made_here(at, &name) {
+            Some(Spelling::Same) => return,
+            Some(Spelling::OtherCase) => {
+                self.scan.maybe_queries.insert(name.clone());
+            }
+            None => {}
+        }
+        self.scan.sources.insert(name);
+    }
+
+    /// `from (select …) as a`, and also `from lines(1) a`.
+    fn name_of_a_query(&mut self, at: usize, name: Name) {
+        let place = at - usize::from(self.word_before(at, &["as"]));
+        let is_after = place > 0 && self.is_symbol(place - 1, ')');
+        if is_after && *self.top() == Frame::Tables && self.query_inside.is_none() {
+            self.scan.queries.insert(name.name);
+        }
     }
 
     /// How many tokens `orders.*` takes. `None` for anything else, and where a table belongs.
@@ -232,6 +265,9 @@ impl<'a> Scanner<'a> {
     /// False for a name.
     fn keyword(&mut self, at: usize) -> bool {
         let word = self.text(at).to_ascii_lowercase();
+        if *self.top() == Frame::TableNext && is_in(NAMES_TOO, &word) {
+            return false;
+        }
         let is_table_next = match &*word {
             // Not `trim(a from b)`, nor `a is distinct from b`.
             "from" => {
@@ -245,8 +281,11 @@ impl<'a> Scanner<'a> {
             *self.top() = Frame::TableNext;
             return true;
         }
-        if is_in(AFTER_TABLES, &word) {
+        if self.ends_tables(at, &word) {
             *self.top() = Frame::Query;
+        }
+        if word == "select" && self.frames.len() > 1 {
+            self.query_inside.get_or_insert(self.frames.len());
         }
         self.finding(at, &word);
         if !is_reserved(&word) {
@@ -258,10 +297,30 @@ impl<'a> Scanner<'a> {
         {
             self.scan.sources.insert(table);
         }
-        if is_in(NOT_IN_A_READ, &word) {
+        let is_filled = word == "into" && !self.word_before(at, &["insert", "merge"]);
+        if let Some((table, _)) = self.name_at(at + 1).filter(|_| is_filled) {
+            self.scan.filled.insert(table);
+        }
+        // Not the `end` of a `case`.
+        let is_command = word == "end" && self.is(at + 1, "conversation");
+        if is_command || is_in(NOT_IN_A_READ, &word) {
             self.other_word(at, word);
         }
         true
+    }
+
+    fn ends_tables(&self, at: usize, word: &str) -> bool {
+        let is_part = match word {
+            "for" => self.is(at + 1, "system_time"),
+            // It can be the alias of a table too, which no value comes after.
+            "output" => self.tokens.get(at + 1).is_none_or(|next| match next.kind {
+                Kind::Word => is_reserved(next.text(self.source)),
+                Kind::Symbol(_) => true,
+                Kind::Quoted | Kind::Variable | Kind::Text | Kind::Number | Kind::Unknown => false,
+            }),
+            _ => false,
+        };
+        is_in(AFTER_TABLES, word) && !is_part
     }
 
     fn finding(&mut self, at: usize, word: &str) {
@@ -279,16 +338,14 @@ impl<'a> Scanner<'a> {
 
     /// `with (updlock, rowlock)`, or the old `from t (updlock)`.
     fn is_hint(&self, at: usize) -> bool {
-        let is_between = |at: usize| {
-            [',', ')', '(']
-                .iter()
-                .any(|symbol| self.is_symbol(at, *symbol))
-                || self
-                    .tokens
-                    .get(at)
-                    .is_some_and(|token| token.kind == Kind::Word)
-        };
-        at > 0 && is_between(at - 1) && is_between(at + 1)
+        let next = self.tokens.get(at + 1);
+        at > 0
+            && !self.is_symbol(at - 1, '.')
+            && next.is_some_and(|next| match next.kind {
+                Kind::Symbol(symbol) => [',', ')', '('].contains(&symbol),
+                Kind::Word => true,
+                Kind::Quoted | Kind::Variable | Kind::Text | Kind::Number | Kind::Unknown => false,
+            })
     }
 
     fn other_word(&mut self, at: usize, word: String) {
@@ -322,45 +379,15 @@ impl<'a> Scanner<'a> {
             }
             "print" => true,
             "bulk" => at > 1 && self.is(at - 2, "openrowset"),
-            "use" => self.is(at + 1, "hint") || self.is(at + 1, "plan"),
+            "use" => {
+                let is_listed = at > 0
+                    && ['(', ',']
+                        .iter()
+                        .any(|symbol| self.is_symbol(at - 1, *symbol));
+                is_listed && (self.is(at + 1, "hint") || self.is(at + 1, "plan"))
+            }
             _ => false,
         }
-    }
-
-    fn call(&mut self, at: usize, name: Name) {
-        let is_word = self.tokens[at].kind == Kind::Word;
-        let is_static = at > 1 && self.is_symbol(at - 1, ':');
-        if is_static {
-            // `::` follows a type.
-            if !is_in(TYPES_WITH_FUNCTIONS, self.text(at.saturating_sub(3))) {
-                self.scan.findings.insert(Finding::UnknownFunction);
-            }
-            return;
-        }
-        // `(select …).value(…)`, or a method of what a method gave.
-        if at > 0 && self.is_symbol(at - 1, '.') {
-            self.scan.findings.insert(Finding::MayBeMethod);
-            return;
-        }
-        let Some(schema) = &name.schema else {
-            let is_alias = self.word_before(at, &["as"]) || (at > 0 && self.is_symbol(at - 1, ')'));
-            let is_defined = self.made_here.iter().any(|made| made.defined_at == at);
-            if !is_alias && !is_defined && !(is_word && is_in(ONLY_READ, &name.name)) {
-                self.scan.functions.insert(name);
-            }
-            return;
-        };
-        if schema.eq_ignore_ascii_case("sys") {
-            if name.name.to_ascii_lowercase().contains("file") {
-                self.scan.findings.insert(Finding::ReadsFiles);
-            }
-            return;
-        }
-        if XML_METHODS.contains(&&*name.name) {
-            self.scan.findings.insert(Finding::MayBeMethod);
-            return;
-        }
-        self.scan.functions.insert(name);
     }
 }
 

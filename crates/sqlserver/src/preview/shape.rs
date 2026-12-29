@@ -34,7 +34,7 @@ pub(super) struct NewRows<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Cell<'a> {
     Expression(&'a str),
-    /// Gives another value each time.
+    /// Can give another value each time.
     Changing(&'a str),
     /// Decided when the statement runs.
     Default,
@@ -88,17 +88,14 @@ impl<'a> Reader<'a> {
             .get(tokens.first()?.range.start..tokens.last()?.range.end)
     }
 
-    fn is_changing(&self, tokens: Range<usize>) -> bool {
-        let mut tokens = self.tokens.get(tokens).unwrap_or_default().iter();
-        tokens.any(|token| token.kind == Kind::Word && is_changing(token.text(self.source)))
-    }
-
-    /// Also when a function of the user's could, or a view in a part of the filter.
+    /// When it can give another answer each time. Also when a function of the user's could, or a view in a part of the filter.
     fn depends_on_the_moment(&self, tokens: Range<usize>) -> bool {
         let is_call = |at: usize| {
             let word = self.tokens[at].text(self.source);
+            let has_schema = at > 0 && self.is_symbol(at - 1, '.');
             self.is_symbol(at + 1, '(')
                 && match self.tokens[at].kind {
+                    Kind::Word if has_schema => true,
                     Kind::Word => !is_reserved(word) && depends_on_the_moment(word),
                     Kind::Quoted => true,
                     Kind::Variable
@@ -109,8 +106,21 @@ impl<'a> Reader<'a> {
                 }
         };
         let is_sampled = |at: usize| self.is(at, "tablesample");
-        self.is_changing(tokens.clone())
-            || tokens.into_iter().any(|at| is_call(at) || is_sampled(at))
+        // What the server knows changes by itself.
+        let is_of_the_server = |at: usize| {
+            let schema = self.tokens[at].text(self.source);
+            let schema = schema.trim_matches(['[', ']', '"']);
+            self.is_symbol(at + 1, '.')
+                && ["sys", "information_schema"]
+                    .iter()
+                    .any(|system| schema.eq_ignore_ascii_case(system))
+        };
+        let is_changing = |at: usize| {
+            let token = &self.tokens[at];
+            token.kind == Kind::Word && is_changing(token.text(self.source))
+        };
+        let mut tokens = tokens.into_iter();
+        tokens.any(|at| is_changing(at) || is_call(at) || is_sampled(at) || is_of_the_server(at))
     }
 
     /// Where the token is that no parentheses are around, from `start` on.
@@ -182,7 +192,7 @@ impl<'a> Reader<'a> {
             return Some(Cell::Default);
         }
         let source = self.text(tokens.clone())?;
-        Some(match self.is_changing(tokens) {
+        Some(match self.depends_on_the_moment(tokens) {
             true => Cell::Changing(source),
             false => Cell::Expression(source),
         })
@@ -266,6 +276,12 @@ mod tests {
         ];
         let expected = expected.map(|(name, cell)| (name.to_owned(), cell));
         assert_eq!(changed.assignments, expected);
+        let source = "update orders set total = dbo.len(note) where total < dbo.len(note)";
+        let Some(Shape::ChangedRows(changed)) = Shape::of(source) else {
+            panic!("an update of one table");
+        };
+        assert!(changed.is_changing);
+        assert_eq!(changed.assignments[0].1, Cell::Changing("dbo.len(note)"));
     }
 
     #[test]

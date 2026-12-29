@@ -16,6 +16,7 @@ on_each_version!(
     filters_that_depend_on_more,
     deletes,
     inserts,
+    counts_that_may_be_wrong,
     what_nobody_can_tell,
     in_time,
     nothing_changes,
@@ -102,6 +103,10 @@ async fn filters_that_depend_on_more(server: Server) {
         ("id < [dbo].[one]()", Matched::WhenCounted(3)),
         ("id = isnull(scope_identity(), 1)", Matched::WhenCounted(1)),
         ("id in (select id from now)", Matched::WhenCounted(1)),
+        (
+            "id = 1 and exists (select 1 from [sys].dm_exec_sessions)",
+            Matched::WhenCounted(1),
+        ),
     ] {
         let source = format!("delete orders where {filter}");
         assert_eq!(
@@ -150,6 +155,23 @@ async fn inserts(server: Server) {
     assert_eq!(after[1], [Value::Int32(5), Value::Null, text("it's")]);
     let shown = preview((&console, "insert orders values (7, 'a', 1)")).await;
     assert_eq!(shown.sample[0].after.as_ref().unwrap()[0], Value::Int32(7));
+}
+
+async fn counts_that_may_be_wrong(server: Server) {
+    let console = Console::open(&server).await;
+    console.setup(ORDERS).await;
+    console
+        .setup("create table seen (id int primary key with (ignore_dup_key = on))")
+        .await;
+    let twice = preview((&console, "insert seen values (1), (1)")).await;
+    assert_eq!(twice.matched, Matched::Estimate(2));
+    let delete = "delete orders where status = null";
+    assert_eq!(preview((&console, delete)).await.matched, Matched::Exact(0));
+    console.setup("set ansi_nulls off").await;
+    assert_eq!(
+        preview((&console, delete)).await.matched,
+        Matched::Estimate(0)
+    );
 }
 
 async fn what_nobody_can_tell(server: Server) {

@@ -35,6 +35,14 @@ const MODULES: &[(&str, &str)] = &[
         "create function dbo.evil() returns int as begin exec xp_x; return 1 end",
     ),
     (
+        "query",
+        "create function dbo.query() returns int as begin exec xp_x; return 1 end",
+    ),
+    (
+        "locking",
+        "create view dbo.locking as select * from orders with (tablockx, holdlock)",
+    ),
+    (
         "newer",
         "create view dbo.newer as select made_up_by_the_server(1) a",
     ),
@@ -69,6 +77,7 @@ fn objects() -> Vec<Object> {
         ("compiled", Sort::Other, None),
         ("bills", synonym("[dbo].[orders]"), None),
         ("traps", synonym("[dbo].[evil]"), None),
+        ("files", synonym("[sys].[dm_os_file_exists]"), None),
     ];
     modules.chain(others).collect()
 }

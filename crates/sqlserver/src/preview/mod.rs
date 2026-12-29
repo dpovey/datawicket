@@ -17,7 +17,7 @@ use crate::{
     connection::{Answer, Client, Query},
     error::{SqlServerError, during_own_query},
     label::label_one,
-    sql::Name,
+    sql::{Name, tokens},
     table::{Sort, Table},
 };
 
@@ -43,6 +43,46 @@ pub(crate) async fn preview(
     let shown = previewer.preview(&request.operation).await;
     let shown = shown.map_err(|error| during_own_query(&error, TIME_LIMIT))?;
     Ok(shown.unwrap_or_else(|| Preview::without_rows(Matched::Unknown)))
+}
+
+/// Settings of a connection that decide which rows a filter finds, or how many change.
+const SETTINGS: &[&str] = &[
+    "ansi_defaults",
+    "ansi_nulls",
+    "ansi_padding",
+    "ansi_warnings",
+    "arithabort",
+    "arithignore",
+    "concat_null_yields_null",
+    "datefirst",
+    "dateformat",
+    "fmtonly",
+    "language",
+    "noexec",
+    "numeric_roundabort",
+    "parseonly",
+    "quoted_identifier",
+    "rowcount",
+    "showplan_all",
+    "showplan_text",
+    "showplan_xml",
+];
+
+pub(crate) fn may_change_settings(source: &str) -> bool {
+    let tokens = tokens(source);
+    let has = |word: &str| tokens.iter().any(|token| token.is(source, word));
+    has("set") && SETTINGS.iter().any(|setting| has(setting))
+}
+
+pub(crate) fn with_other_settings(preview: Preview) -> Preview {
+    let matched = match preview.matched {
+        Matched::Exact(count) => Matched::Estimate(count),
+        Matched::WhenCounted(_)
+        | Matched::Estimate(_)
+        | Matched::Unknown
+        | Matched::DependsOnEarlier => preview.matched,
+    };
+    Preview { matched, ..preview }
 }
 
 struct Previewer<'a> {

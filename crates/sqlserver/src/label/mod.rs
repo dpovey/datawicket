@@ -47,8 +47,9 @@ pub(crate) struct Parsed<'a> {
     pub start: usize,
     range: std::ops::Range<usize>,
     tokens: Vec<Token>,
+    is_batch: bool,
     scan: Scan,
-    /// The table that a statement changes.
+    /// The table that a statement changes, or what it calls that table.
     target: Option<Name>,
 }
 
@@ -73,27 +74,25 @@ impl Verdict {
 
 impl<'a> Parsed<'a> {
     pub(crate) fn new(source: &'a str, statement: Statement) -> Self {
-        let Statement { range, tokens } = statement;
-        let target = change::target((source, &tokens));
+        let Statement {
+            range,
+            tokens,
+            is_batch,
+        } = statement;
+        let target = change::target((source, &tokens)).filter(|_| !is_batch);
         let without_target: Vec<_> = match &target {
             Some((_, place)) => [&tokens[..place.start], &tokens[place.end..]].concat(),
             None => tokens.clone(),
         };
         let scan = Scanner::scan((source, &without_target));
-        let target = target.map(|(name, _)| {
-            // `update o set … from orders o`
-            let mut aliases = scan.aliases.iter();
-            let real = aliases
-                .find(|(alias, _)| name.schema.is_none() && alias.eq_ignore_ascii_case(&name.name));
-            real.map_or(name.clone(), |(_, real)| real.clone())
-        });
         Self {
             source,
             start: range.start,
             range,
             tokens,
+            is_batch,
             scan,
-            target,
+            target: target.map(|(name, _)| name),
         }
     }
 
@@ -106,7 +105,8 @@ impl<'a> Parsed<'a> {
             }
             _ => vec![],
         };
-        named.chain(&self.target).cloned().chain(changed).collect()
+        let named = named.chain(&self.scan.filled).chain(&self.target);
+        named.cloned().chain(changed).collect()
     }
 
     pub(crate) fn label(&self, world: &World) -> Operation {
@@ -117,7 +117,10 @@ impl<'a> Parsed<'a> {
         }
         let used = self.scan.functions.iter();
         let used = used.filter(|name| world.is_table_or_view(name));
-        let named = self.scan.sources.iter().chain(used).chain(&verdict.names);
+        let is_query =
+            |name: &Name| self.scan.maybe_queries.contains(name) && world.found(name).is_none();
+        let sources = self.scan.sources.iter().filter(|name| !is_query(name));
+        let named = sources.chain(used).chain(&verdict.names);
         let objects: BTreeSet<_> = named
             .filter(|name| !name.is_temporary() && !world::is_system(name))
             .map(|name| world.object(name))
@@ -140,6 +143,12 @@ impl<'a> Parsed<'a> {
     fn verdict(&self, world: &World) -> Verdict {
         if self.scan.findings.contains(&Finding::Unknown) {
             return Verdict::high(NOT_UNDERSTOOD.to_owned(), &[Trait::NotUnderstood]);
+        }
+        if self.is_batch {
+            return match self.scan.other_words.as_slice() {
+                [] => self.read(world),
+                _ => self.script(),
+            };
         }
         let verb = self.word(self.verb_at());
         match &*verb {
@@ -209,21 +218,18 @@ impl<'a> Parsed<'a> {
         if !self.scan.other_words.is_empty() {
             return self.select_into();
         }
-        let locks = [Finding::Locks, Finding::TakesFromSequence]
-            .iter()
-            .any(|finding| self.scan.findings.contains(finding));
-        let risk = if locks { Risk::Change } else { Risk::Read };
+        let certainty = world.effects(&self.scan).certainty;
         let summary = match (first, self.scan.functions.first()) {
-            (_, Some(function)) if world.certainty(&self.scan) == Certainty::MayDoAnything => {
+            (_, Some(function)) if certainty == Certainty::MayDoAnything => {
                 format!("call {}", function.shown())
             }
             (Some(table), _) => format!("select from {}", table.shown()),
             (None, _) => "select".to_owned(),
         };
-        self.with_certainty((
+        self.with_effects((
             Verdict {
                 summary,
-                risk,
+                risk: Risk::Read,
                 traits: BTreeSet::new(),
                 names: vec![],
             },
@@ -231,8 +237,12 @@ impl<'a> Parsed<'a> {
         ))
     }
 
-    fn with_certainty(&self, (mut verdict, world): (Verdict, &World)) -> Verdict {
-        match world.certainty(&self.scan) {
+    fn with_effects(&self, (mut verdict, world): (Verdict, &World)) -> Verdict {
+        let effects = world.effects(&self.scan);
+        if effects.changes {
+            verdict.risk = verdict.risk.max(Risk::Change);
+        }
+        match effects.certainty {
             Certainty::OnlyReads => {}
             Certainty::Unclear => {
                 verdict.traits.insert(Trait::HiddenEffects);
