@@ -167,8 +167,14 @@ impl Shell {
         }
     }
 
-    /// `None` when the connection is gone.
-    fn open_form(
+    fn open_form(&mut self, subject: Subject, (window, cx): (&mut Window, &mut Context<Self>)) {
+        if self.bring_form(subject, (window, cx)).is_some() {
+            self.show_active_tab(window, cx);
+        }
+    }
+
+    /// The tab in front has the form now. `None` when the connection is gone.
+    fn bring_form(
         &mut self,
         subject: Subject,
         (window, cx): (&mut Window, &mut Context<Self>),
@@ -179,7 +185,7 @@ impl Shell {
             };
             (form.read(cx).subject() == subject).then(|| (position, form.clone()))
         });
-        let form = match (subject, open) {
+        Some(match (subject, open) {
             (Subject::Saved(_), Some((position, form))) => {
                 self.tabs.activate(position);
                 form
@@ -191,9 +197,7 @@ impl Shell {
                 self.tabs.open(tab);
                 form
             }
-        };
-        self.show_active_tab(window, cx);
-        Some(form)
+        })
     }
 
     fn ask_password(
@@ -202,16 +206,15 @@ impl Shell {
         (window, cx): (&mut Window, &mut Context<Self>),
     ) {
         let sidebar = self.connections.read(cx);
-        if !sidebar.is_waited_for(missing.opened, (window, cx)) {
+        if !sidebar.is_waited_for(missing.opened, window) {
             return;
         }
-        let Some(form) = self.open_form(Subject::Saved(missing.lacking), (window, cx)) else {
+        let Some(form) = self.bring_form(Subject::Saved(missing.lacking), (window, cx)) else {
             return;
         };
         form.update(cx, |form, cx| {
             form.ask_password(missing.opened, (window, cx))
         });
-        // The keyboard goes to the password now.
         self.show_active_tab(window, cx);
     }
 
@@ -221,11 +224,24 @@ impl Shell {
         (tab, connection): (TabId, ConnectionId),
         (window, cx): (&mut Window, &mut Context<Self>),
     ) {
-        let position = self.tabs.iter().position(|open| open.id == tab);
-        if let Some(position) = position {
-            self.tabs.close(position);
-        }
+        let open = self.tabs.iter().enumerate();
+        let Some((position, open)) = open.into_iter().find(|(_, open)| open.id == tab) else {
+            return;
+        };
+        let has_keyboard = matches!(
+            &open.purpose,
+            Purpose::Form(form) if form.read(cx).has_keyboard((window, cx))
+        );
+        let elsewhere = window.focused(cx).filter(|_| !has_keyboard);
+        self.tabs.close(position);
         self.show_active_tab(window, cx);
+        // Saving takes a while. Who went on meanwhile keeps typing where they are.
+        if let Some(elsewhere) = elsewhere {
+            elsewhere.focus(window, cx);
+            return self
+                .connections
+                .update(cx, |sidebar, cx| sidebar.open(connection, cx));
+        }
         self.go_to_connections(window, cx);
         self.connections
             .update(cx, |sidebar, cx| sidebar.open_when_listed(connection, cx));

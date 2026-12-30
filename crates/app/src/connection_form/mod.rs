@@ -65,12 +65,29 @@ pub struct ConnectionForm {
     trouble: Option<Trouble>,
     work: Option<Work>,
     is_saving: bool,
-    /// No password is saved, though the connection signs in with one. Holds what to open once it is:
-    /// this connection, or the writer that reads from it.
-    lacks_password_for: Option<ConnectionId>,
+    /// No password is saved, though the connection signs in with one.
+    missing: Option<Missing>,
     scroll: ScrollHandle,
+    /// Around everything in the form.
+    focus: FocusHandle,
     services: Services,
     _events: Vec<Subscription>,
+}
+
+/// Why the form asks for a password.
+#[derive(Debug, Clone, Copy)]
+struct Missing {
+    /// To open once there is one: this connection, or the writer that reads from it.
+    opens: ConnectionId,
+    form: Edits,
+}
+
+/// What the form had when it was asked for the password.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Edits {
+    Nothing,
+    /// The password would go where the person has not saved yet, so Return does not send it.
+    Unsaved,
 }
 
 /// What was made of the text in the URL box.
@@ -118,8 +135,9 @@ impl ConnectionForm {
             trouble: None,
             work: None,
             is_saving: false,
-            lacks_password_for: None,
+            missing: None,
             scroll: ScrollHandle::new(),
+            focus: cx.focus_handle(),
             services,
         };
         form.show_hints(window, cx);
@@ -131,13 +149,24 @@ impl ConnectionForm {
         self.subject
     }
 
+    pub fn has_keyboard(&self, (window, cx): (&Window, &App)) -> bool {
+        self.focus.contains_focused(window, cx)
+    }
+
     /// `opened` could not be opened, because no password is saved for the connection of this form.
     pub fn ask_password(
         &mut self,
         opened: ConnectionId,
         (window, cx): (&mut Window, &mut Context<Self>),
     ) {
-        self.lacks_password_for = Some(opened);
+        let form = match self.is_changed(cx) {
+            true => Edits::Unsaved,
+            false => Edits::Nothing,
+        };
+        self.missing = Some(Missing {
+            opens: opened,
+            form,
+        });
         self.gap = self.draft.gap(PasswordBox::Empty);
         self.show_hints(window, cx);
         cx.notify();
@@ -166,10 +195,9 @@ impl ConnectionForm {
             || is_typed(&self.boxes.password)
     }
 
-    /// The field is not there for another way to sign in, which can be picked meanwhile.
-    fn asks_password(&self) -> bool {
-        self.lacks_password_for.is_some()
-            && self.draft.connection().sign_in.kind() == SignInKind::Password
+    fn return_saves(&self) -> bool {
+        let missing = self.missing;
+        missing.is_some_and(|missing| missing.form == Edits::Nothing)
     }
 
     /// Editing a connection does not ask for its password again, unless it now leads elsewhere.
@@ -177,7 +205,7 @@ impl ConnectionForm {
         match self.subject {
             Subject::New(_) => false,
             Subject::Saved(_) => {
-                self.lacks_password_for.is_none()
+                self.missing.is_none()
                     && self.original.sign_in.kind() == SignInKind::Password
                     && has_same_destination(&self.original, &self.draft.connection())
             }

@@ -78,6 +78,8 @@ pub struct Sidebar {
     just_made: Option<Item>,
     /// Opened as soon as it is in the list.
     just_saved: Option<ConnectionId>,
+    /// What the person opened last, until they type something else here.
+    waits_for: Option<ConnectionId>,
     /// What the tab in front shows, whose row stands out.
     in_front: Option<InFront>,
     /// How often a row's menu was asked for.
@@ -147,6 +149,7 @@ impl Sidebar {
             renaming: None,
             just_made: None,
             just_saved: None,
+            waits_for: None,
             in_front: None,
             menus: 0,
             drop_at: None,
@@ -218,6 +221,7 @@ impl Sidebar {
         }
         self.collapsed.retain(|id| !above.contains(id));
         cx.emit(SidebarEvent::Folded);
+        self.waits_for = Some(id);
         self.open(id, cx);
         self.select(RowKey::Item(Item::Connection(id)), cx);
     }
@@ -340,8 +344,11 @@ impl Sidebar {
 
     /// Opening takes a while. Who went on to something else meanwhile must not find the keyboard in
     /// the password field of this connection.
-    pub fn is_waited_for(&self, id: ConnectionId, (window, cx): (&Window, &App)) -> bool {
-        self.list.contains_focused(window, cx) && self.selected_item() == Some(Item::Connection(id))
+    pub fn is_waited_for(&self, id: ConnectionId, window: &Window) -> bool {
+        // Not when the keyboard is in the name that a row is given.
+        self.list.is_focused(window)
+            && self.waits_for == Some(id)
+            && self.selected_item() == Some(Item::Connection(id))
     }
 
     /// What a click or Return does.
@@ -357,7 +364,10 @@ impl Sidebar {
                     Note::Loading | Note::Empty => return,
                     Note::NeedsAwsSignIn => self.activate_connection(connection, cx),
                     Note::WaitingForBrowser => self.close_up(connection, cx),
-                    Note::NeedsPassword | Note::Failed(_) => self.open(connection, cx),
+                    Note::NeedsPassword | Note::Failed(_) => {
+                        self.waits_for = Some(connection);
+                        self.open(connection, cx);
+                    }
                 }
                 // The note is gone.
                 self.select(RowKey::Item(Item::Connection(connection)), cx);
@@ -382,6 +392,7 @@ impl Sidebar {
     }
 
     fn activate_connection(&mut self, id: ConnectionId, cx: &mut Context<Self>) {
+        self.waits_for = Some(id);
         let Some(link) = self.links.get(&id) else {
             return;
         };
