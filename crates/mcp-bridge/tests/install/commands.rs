@@ -1,12 +1,19 @@
 //! Programs that stand in for Claude Code and Codex.
 
-use std::fs;
+use std::{fs, path::PathBuf};
 
-use datawicket_mcp::{AgentProgram, InstallError, Plan};
+use datawicket_mcp::{AgentProgram, ClaudeProfile, InstallError, Plan};
 
 use super::home::{BRIDGE, Home};
 
 const CLAUDE: &str = ".claude.json";
+
+fn usual_claude(program: PathBuf) -> AgentProgram {
+    AgentProgram::Claude {
+        program,
+        profile: ClaudeProfile::Usual,
+    }
+}
 
 fn claudes(entry: &str) -> String {
     format!(r#"{{ "mcpServers": {{ "other": {{}}, "datawicket": {entry} }} }}"#)
@@ -42,7 +49,7 @@ fn claude_adds_it_itself() {
             home.write((CLAUDE, config));
         }
         let program = home.program("");
-        let claude = AgentProgram::Claude { program };
+        let claude = usual_claude(program);
         // Looking does not run anything.
         home.plan(claude.clone()).unwrap();
         assert!(!home.path("calls").exists());
@@ -52,7 +59,30 @@ fn claude_adds_it_itself() {
     let home = Home::new();
     home.write((CLAUDE, &as_claude_writes(BRIDGE)));
     let program = home.path("missing");
-    assert!(home.has_nothing_to_do(AgentProgram::Claude { program }));
+    assert!(home.has_nothing_to_do(usual_claude(program)));
+}
+
+#[test]
+fn another_profile_gets_the_entry_in_its_own_folder() {
+    let home = Home::new();
+    home.write((CLAUDE, &as_claude_writes(BRIDGE)));
+    let file = ".claude-my work/.claude.json";
+    home.write((file, "{}"));
+    let folder = home.path(".claude-my work");
+    let program = home.program(r#"echo "$CLAUDE_CONFIG_DIR" >> "$HOME/calls""#);
+    let claude = AgentProgram::Claude {
+        program,
+        profile: ClaudeProfile::Folder(folder.clone()),
+    };
+    let folder = folder.to_str().unwrap();
+    let shown = home.shown(claude.clone());
+    let typed = shlex::split(shown.lines().nth(1).unwrap()).unwrap();
+    assert_eq!(typed[..2], ["env", &format!("CLAUDE_CONFIG_DIR={folder}")]);
+
+    home.installs(claude.clone()).unwrap();
+    assert_eq!(home.read("calls"), format!("{ADDS} {BRIDGE}\n{folder}\n"));
+    home.write((file, &as_claude_writes(BRIDGE)));
+    assert!(home.has_nothing_to_do(claude));
 }
 
 const OLD: &str = r#"{ "command": "/old", "args": ["-x", "a'b"], "env": {} }"#;
@@ -69,7 +99,7 @@ fn fake_claude((home, add): (&Home, &str)) -> AgentProgram {
         esac"#
     );
     let program = home.program(&script);
-    AgentProgram::Claude { program }
+    usual_claude(program)
 }
 
 #[test]
@@ -194,7 +224,7 @@ fn a_config_that_makes_no_sense_is_left_alone() {
         let program = home.program("");
         let agent = match file {
             CODEX => AgentProgram::Codex { program },
-            _ => AgentProgram::Claude { program },
+            _ => usual_claude(program),
         };
         let refused = home.plan(agent);
         assert!(
@@ -212,7 +242,7 @@ fn a_config_that_makes_no_sense_is_left_alone() {
 fn a_program_with_half_a_path_is_not_looked_for() {
     let home = Home::new();
     let program = "target/claude".into();
-    let refused = home.plan(AgentProgram::Claude { program });
+    let refused = home.plan(usual_claude(program));
     assert!(matches!(refused, Err(InstallError::NotFound(_))));
 }
 
@@ -222,7 +252,7 @@ fn a_program_finds_what_is_installed_next_to_it() {
     let program = home.program("");
     fs::copy(&program, home.path("node")).unwrap();
     let program = home.program("node next");
-    home.installs(AgentProgram::Claude { program }).unwrap();
+    home.installs(usual_claude(program)).unwrap();
     assert_eq!(home.read("calls").lines().last(), Some("next"));
 }
 
@@ -230,9 +260,9 @@ fn a_program_finds_what_is_installed_next_to_it() {
 fn a_command_that_fails_is_reported() {
     let home = Home::new();
     let program = home.program("yes no >&2 | head -c 1000000 >&2; exit 1");
-    let refused = home.installs(AgentProgram::Claude { program });
+    let refused = home.installs(usual_claude(program));
     assert!(matches!(refused, Err(InstallError::Refused(_))));
     let program = home.path("missing");
-    let refused = home.installs(AgentProgram::Claude { program });
+    let refused = home.installs(usual_claude(program));
     assert!(matches!(refused, Err(InstallError::NotStarted { .. })));
 }

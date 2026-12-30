@@ -6,7 +6,18 @@ The agent's configuration holds only the path of that program: no password, toke
 
 ## Add DataWicket to an agent
 
-In the app, open **Agents** at the bottom of the sidebar and press **Connect an agent**. Next to each agent, **Install** shows the change and makes it after you confirm. **Copy** gives you the command or text to do it yourself.
+In the app, open **Agents** at the bottom of the sidebar and press **Connect an agent**. It lists the agents on this Mac and whether each one is connected. **Connect** shows the change and makes it after you confirm. **Connect all** does that for every agent that is not connected yet, with one question. **Copy** gives you the command or text to do it yourself.
+
+DataWicket finds them by looking at files each time you open the list. It runs nothing and writes nothing for that:
+
+| Agent | Found when | Connected when |
+|---|---|---|
+| Claude Code, Codex | `claude` or `codex` is in your `PATH`, `/opt/homebrew/bin`, `/usr/local/bin` or `~/.local/bin` | Its settings start this copy of `datawicket-mcp` |
+| Another Claude Code profile | A folder in your home folder has a name that begins with `.claude-` and holds a `.claude.json` | The settings in that folder do |
+| Cursor | `~/.cursor` is there | `~/.cursor/mcp.json` does |
+| T3 Code | `~/.t3` is there | `~/.t3/userdata/settings.json` does, for all projects |
+
+A Claude Code profile in any other folder is not found. **Copy** next to Claude Code gives you the command. Put `env CLAUDE_CONFIG_DIR=<folder>` in front of it.
 
 Or do it in a terminal:
 
@@ -32,8 +43,8 @@ T3 Code has no command to add a server, so it is only in the app. **Open T3 Code
 
 - `<path>` is where `datawicket-mcp` really is, also when you started it through a link.
 - If the entry is there already, nothing changes. If there is another one called `datawicket`, you see the old one before it is replaced.
-- `claude` and `codex` must be in your `PATH`.
-- `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are ignored: the entry always goes into the file in your home folder. If you use either variable, run the command from the table yourself.
+- In a terminal, `claude` and `codex` must be in your `PATH`.
+- In a terminal, `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are ignored: the entry always goes into the file in your home folder. If you use either variable, run the command from the table yourself, or connect the Claude Code profile in the app.
 
 Any other agent works too, if it can start an MCP server as a command: give it the path and no arguments.
 

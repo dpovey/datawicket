@@ -1,9 +1,12 @@
-//! Connects an agent program, by hand or by a change to its settings that the person agrees to.
+//! Connects the agent programs on this Mac, by a change to their settings that the person agrees
+//! to.
 
-use datawicket_mcp::{InstallError, Plan};
+use std::time::Instant;
+
+use datawicket_mcp::{Change, InstallError, Plan};
 use gpui::{
     AnyWindowHandle, App, AsyncApp, Context, Entity, FocusHandle, Focusable, ParentElement, Pixels,
-    ScrollHandle, Styled, Window, point, px,
+    ScrollHandle, Styled, Task, Window, point, px,
 };
 use gpui_component::{WindowExt, dialog::DialogId};
 use tokio::task::{JoinError, spawn_blocking};
@@ -11,8 +14,8 @@ use tokio_util::task::AbortOnDropHandle;
 
 use super::{
     guard::Guard,
-    installing::{Installer, Setup, Step},
-    recipes::{Program, recipes},
+    installing::{Found, Installer, Planned, Question, Setup, Step},
+    recipes::Program,
     t3_code,
 };
 use crate::{bridge::Bridge, main_window, sidebar::SavedConnections};
@@ -22,22 +25,34 @@ pub struct Guide {
     setup: Setup,
     bridge: Bridge,
     changes: SavedConnections,
-    /// `None` when `datawicket-mcp` is missing.
-    pub(super) installers: Option<[Installer; 3]>,
+    pub(super) agents: Agents,
+    pub(super) question: Option<Question>,
     pub(super) t3_code: Option<t3_code::Request>,
-    /// How far the person has scrolled while there is no question.
+    /// How far the person has scrolled through the list.
     pub(super) scrolled: ScrollHandle,
+    /// The same for the text that has its place.
+    pub(super) read: ScrollHandle,
     shown: Option<(AnyWindowHandle, DialogId)>,
     /// The person quit while something could be lost, so the app quits after that.
     pub is_quitting: bool,
     focus: FocusHandle,
+    /// Only the last look counts.
+    _discovering: Task<()>,
+}
+
+pub(super) enum Agents {
+    /// `datawicket-mcp` is missing.
+    NoBridge,
+    Looking,
+    Found(Found),
+    NotFound(String),
 }
 
 /// It fails when the work panics.
 type Working<T> = AbortOnDropHandle<Result<Result<T, InstallError>, JoinError>>;
 
 pub fn show(guide: &Entity<Guide>, (window, cx): (&mut Window, &mut App)) {
-    guide.update(cx, |guide, _| guide.start_again());
+    guide.update(cx, Guide::start_again);
     let (shown, content) = (guide.clone(), guide.clone());
     let dialog = window.open_dialog(cx, move |dialog, _, cx| {
         let can_go = shown.read(cx).can_go();
@@ -83,12 +98,15 @@ impl Guide {
             setup,
             bridge: bridge.clone(),
             changes: changes.clone(),
-            installers: None,
+            agents: Agents::NoBridge,
+            question: None,
             t3_code: None,
             scrolled: ScrollHandle::new(),
+            read: ScrollHandle::new(),
             shown: None,
             is_quitting: false,
             focus: cx.focus_handle(),
+            _discovering: Task::ready(()),
         }
     }
 
@@ -98,93 +116,149 @@ impl Guide {
         !self.has(|step| matches!(step, Step::Installing | Step::NotPutBack { .. }))
     }
 
-    fn has(&self, is_it: impl Fn(&Step) -> bool) -> bool {
-        let mut installers = self.installers.iter().flatten();
-        installers.any(|installer| is_it(&installer.step))
+    pub(super) fn installers(&self) -> &[Installer] {
+        match &self.agents {
+            Agents::Found(found) => &found.installers,
+            Agents::NoBridge | Agents::Looking | Agents::NotFound(_) => &[],
+        }
     }
 
-    fn start_again(&mut self) {
+    fn has(&self, is_it: impl Fn(&Step) -> bool) -> bool {
+        self.installers().iter().any(|it| is_it(&it.step))
+    }
+
+    fn start_again(&mut self, cx: &mut Context<Self>) {
+        self.question = None;
+        if self.has(Step::has_to_stay) {
+            return;
+        }
         let bridge = &self.setup.bridge;
-        let is_shown = bridge.is_file() || self.has(Step::has_to_stay);
-        let recipes = recipes(bridge).filter(|_| is_shown);
-        self.t3_code = t3_code::request(bridge).filter(|_| is_shown);
-        let mut before = self.installers.take().into_iter().flatten();
-        self.installers = recipes.map(|recipes| {
-            recipes.map(|recipe| {
-                let step = before.next().map(|installer| installer.step);
-                Installer {
-                    recipe,
-                    step: step.filter(Step::has_to_stay).unwrap_or(Step::Ready),
-                    read: ScrollHandle::new(),
-                }
-            })
+        self.t3_code = t3_code::request(bridge).filter(|_| bridge.is_file());
+        if self.t3_code.is_none() {
+            self.agents = Agents::NoBridge;
+            return;
+        }
+        self.agents = Agents::Looking;
+        let setup = self.setup.clone();
+        let looking = async move { spawn_blocking(move || setup.discover()).await };
+        let looking: Working<Found> = self.bridge.run(looking);
+        self._discovering = cx.spawn(async move |guide, cx| {
+            let agents = match looking.await.flatten() {
+                Ok(Ok(found)) => Agents::Found(found),
+                Ok(Err(error)) => Agents::NotFound(error.to_string()),
+                Err(panic) => Agents::NotFound(panic.to_string()),
+            };
+            let shown = guide.update(cx, |guide, cx| {
+                guide.agents = agents;
+                cx.notify();
+            });
+            // The app may be quitting.
+            shown.unwrap_or(());
         });
     }
 
-    fn step(&mut self, program: Program) -> Option<&mut Step> {
-        let mut installers = self.installers.iter_mut().flatten();
-        let installer = installers.find(|it| it.recipe.program == program);
-        installer.map(|installer| &mut installer.step)
-    }
-
-    fn go_to(&mut self, (program, next): (Program, Step), cx: &mut Context<Self>) {
-        if let Some(step) = self.step(program) {
-            *step = next;
+    fn go_to(&mut self, (program, next): (&Program, Step), cx: &mut Context<Self>) {
+        if let Agents::Found(found) = &mut self.agents {
+            let mut installers = found.installers.iter_mut();
+            if let Some(installer) = installers.find(|it| it.program == *program) {
+                installer.step = next;
+            }
         }
         cx.notify();
     }
 
-    /// One at a time, or the question about another one would take the place of what is shown.
+    /// One press at a time, or the question about another one would take the place of what is
+    /// shown.
     pub(super) fn can_look(&self) -> bool {
-        !self.has(Step::has_to_stay)
+        self.question.is_none() && !self.has(Step::has_to_stay)
+    }
+
+    pub(super) fn not_connected(&self) -> Vec<Program> {
+        let ready = self.installers().iter();
+        let ready = ready.filter(|it| matches!(it.step, Step::Ready));
+        ready.map(|it| it.program.clone()).collect()
     }
 
     /// Finds out what has to change, for the person to agree to.
-    pub(super) fn look(&mut self, program: Program, cx: &mut Context<Self>) {
+    pub(super) fn look(
+        &mut self,
+        programs: Vec<Program>,
+        (window, cx): (&mut Window, &mut Context<Self>),
+    ) {
         if !self.can_look() {
             return;
         }
+        // The question takes the place of the button.
+        self.focus.focus(window, cx);
         if !self.setup.bridge.is_file() {
-            self.start_again();
+            self.start_again(cx);
             return cx.notify();
         }
-        self.go_to((program, Step::Looking), cx);
+        for program in &programs {
+            self.go_to((program, Step::Looking), cx);
+        }
         let setup = self.setup.clone();
-        let looking = async move { spawn_blocking(move || setup.install(program).plan()).await };
-        let looking: Working<Plan> = self.bridge.run(looking);
+        let asked = programs.clone();
+        let looking = async move { spawn_blocking(move || setup.plans(programs)).await };
+        let looking: AbortOnDropHandle<Result<Vec<Planned>, JoinError>> = self.bridge.run(looking);
         cx.spawn(async move |guide, cx| {
             let found = looking.await.flatten();
             let now = cx.background_executor().now();
-            let next = match found {
-                Ok(Ok(Plan::AlreadyInstalled)) => Step::AlreadyInstalled,
-                Ok(Ok(Plan::Change(change))) => Step::Asks {
-                    change,
-                    guard: Guard::new(now),
-                },
-                Ok(Err(error)) => error.into(),
-                Err(panic) => Step::Failed(panic.to_string()),
-            };
-            let shown = guide.update(cx, |guide, cx| guide.go_to((program, next), cx));
+            let shown = guide.update(cx, |guide, cx| match found {
+                Ok(plans) => guide.ask((plans, now), cx),
+                Err(panic) => guide.fail((&asked, &panic), cx),
+            });
             // The app may be quitting.
             shown.unwrap_or(());
         })
         .detach();
     }
 
-    /// The person agreed to the change that is shown.
-    pub(super) fn install(
-        &mut self,
-        program: Program,
-        (window, cx): (&mut Window, &mut Context<Self>),
-    ) {
+    fn fail(&mut self, (programs, panic): (&[Program], &JoinError), cx: &mut Context<Self>) {
+        for program in programs {
+            self.go_to((program, Step::Failed(panic.to_string())), cx);
+        }
+    }
+
+    fn ask(&mut self, (plans, now): (Vec<Planned>, Instant), cx: &mut Context<Self>) {
+        let mut changes = vec![];
+        for (program, plan) in plans {
+            let next = match plan {
+                Ok(Plan::AlreadyInstalled) => Step::Connected,
+                Ok(Plan::Change(change)) => {
+                    changes.push((program.clone(), change));
+                    Step::Ready
+                }
+                Err(error) => error.into(),
+            };
+            self.go_to((&program, next), cx);
+        }
+        self.question = (!changes.is_empty()).then(|| Question {
+            changes,
+            guard: Guard::new(now),
+        });
+        self.read_from_the_top();
+    }
+
+    /// The person agreed to the changes that are shown.
+    pub(super) fn install(&mut self, (window, cx): (&mut Window, &mut Context<Self>)) {
         let now = cx.background_executor().now();
-        let agreed = self.step(program).and_then(|step| step.agree(now));
-        let Some(change) = agreed else {
+        let agreed = self
+            .question
+            .take_if(|question| question.guard.lets_through(now));
+        let Some(question) = agreed else {
             return;
         };
         // The button is gone.
         self.focus.focus(window, cx);
-        cx.notify();
+        self.read_from_the_top();
+        for (program, change) in question.changes {
+            self.apply((program, change), cx);
+        }
+    }
+
+    fn apply(&mut self, (program, change): (Program, Box<Change>), cx: &mut Context<Self>) {
+        self.go_to((&program, Step::Installing), cx);
         let installing = async { spawn_blocking(|| change.apply()).await };
         let installing: Working<()> = self.bridge.run(self.changes.track(installing));
         // Also when nobody looks at it any more.
@@ -198,7 +272,7 @@ impl Guide {
             guide.update(cx, |guide, cx| {
                 // The person has to see what failed.
                 guide.is_quitting &= matches!(next, Step::Installed | Step::NotPutBack { .. });
-                guide.go_to((program, next), cx);
+                guide.go_to((&program, next), cx);
                 guide.go_on_quitting(cx);
             });
             bring_back(&guide, cx);
@@ -207,21 +281,33 @@ impl Guide {
     }
 
     pub(super) fn read_on(&self, by: Pixels, cx: &mut Context<Self>) {
-        let mut installers = self.installers.iter().flatten();
-        let asking = installers.find(|it| it.step.is_question());
-        let read = asking.map_or(&self.scrolled, |it| &it.read);
+        let read = match self.question.is_some() || self.has(Step::has_text) {
+            true => &self.read,
+            false => &self.scrolled,
+        };
         let to = (read.offset().y - by).clamp(-read.max_offset().y, px(0.));
         read.set_offset(point(px(0.), to));
+        cx.notify();
+    }
+
+    fn read_from_the_top(&self) {
+        self.read.set_offset(point(px(0.), px(0.)));
+    }
+
+    pub(super) fn change_nothing(&mut self, (window, cx): (&mut Window, &mut Context<Self>)) {
+        self.focus.focus(window, cx);
+        self.question = None;
         cx.notify();
     }
 
     /// Takes away what is shown for a program.
     pub(super) fn put_away(
         &mut self,
-        program: Program,
+        program: &Program,
         (window, cx): (&mut Window, &mut Context<Self>),
     ) {
         self.focus.focus(window, cx);
+        self.read_from_the_top();
         self.go_to((program, Step::Ready), cx);
         self.go_on_quitting(cx);
     }

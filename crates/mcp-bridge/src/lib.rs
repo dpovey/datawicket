@@ -4,6 +4,7 @@
 mod command;
 mod config;
 mod cursor;
+mod discovery;
 mod program;
 
 use std::{
@@ -13,6 +14,7 @@ use std::{
 
 use datawicket_core::text::escape_controls;
 
+pub use self::discovery::{ClaudeProfile, T3Code, has_cursor};
 use self::{command::Commands, cursor::Edit};
 
 const SERVER_NAME: &str = "datawicket";
@@ -25,6 +27,7 @@ pub enum AgentProgram {
         /// Where `claude` is. Its name alone is looked up in `PATH`, which an app that was opened
         /// from Finder cannot rely on.
         program: PathBuf,
+        profile: ClaudeProfile,
     },
     Codex {
         program: PathBuf,
@@ -44,7 +47,7 @@ pub struct Install {
 #[derive(Debug)]
 pub enum Plan {
     AlreadyInstalled,
-    Change(Change),
+    Change(Box<Change>),
 }
 
 /// Nothing is written and no program runs until [`Change::apply`].
@@ -96,7 +99,7 @@ impl Install {
     /// What has to change. Only looks.
     pub fn plan(&self) -> Result<Plan, InstallError> {
         match &self.agent {
-            AgentProgram::Claude { program } => command::claude((program, self)),
+            AgentProgram::Claude { program, profile } => command::claude((program, profile, self)),
             AgentProgram::Codex { program } => command::codex((program, self)),
             AgentProgram::Cursor => cursor::plan(self),
         }

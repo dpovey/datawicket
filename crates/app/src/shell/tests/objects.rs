@@ -233,7 +233,7 @@ fn quitting_asks_about_a_change_and_then_waits_for_an_install(cx: &mut TestAppCo
     it.change_an_order();
     it.cx
         .update(|_, cx| cx.defer(|cx| main_window::open_page(Page::Agents, cx)));
-    for button in ["Connect an agent", "Install Codex", "Make this change"] {
+    for button in ["Connect an agent", "Connect Codex", "Make this change"] {
         it.click(button);
     }
     assert!(it.is_installing());

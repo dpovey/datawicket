@@ -114,7 +114,7 @@ pub(crate) fn can_hold_keys(entry: &str) -> bool {
 }
 
 /// Claude Code writes down more than it is told to, without a meaning.
-fn is_only((entry, bridge): (&CstObject, &str)) -> bool {
+pub(crate) fn is_only((entry, bridge): (&CstObject, &str)) -> bool {
     let has_no_meaning = |member: &CstObjectProp| {
         let Some(value) = member.value() else {
             return false;

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::{
-    Change, Install, InstallError, Plan, SERVER_NAME, Step, as_shown,
+    Change, ClaudeProfile, Install, InstallError, Plan, SERVER_NAME, Step, as_shown,
     config::{Entry, LookUp, can_hold_keys, json_entry, means_the_same, read_file, toml_entry},
     program::Program,
 };
@@ -33,10 +33,12 @@ struct Watched {
     bridge: String,
 }
 
-pub(crate) fn claude((path, install): (&Path, &Install)) -> Result<Plan, InstallError> {
+pub(crate) fn claude(
+    (path, profile, install): (&Path, &ClaudeProfile, &Install),
+) -> Result<Plan, InstallError> {
     let bridge = install.bridge()?;
     let watched = Watched {
-        file: install.home.join(".claude.json"),
+        file: profile.file(&install.home),
         look_up: json_entry,
         bridge: bridge.to_owned(),
     };
@@ -54,8 +56,12 @@ pub(crate) fn claude((path, install): (&Path, &Install)) -> Result<Plan, Install
             (vec![remove, add], put_back)
         }
     };
+    let program = Program::find((path, install))?;
     change(Commands {
-        program: Program::find((path, install))?,
+        program: match profile {
+            ClaudeProfile::Usual => program,
+            ClaudeProfile::Folder(folder) => program.with(("CLAUDE_CONFIG_DIR", folder)),
+        },
         all,
         put_back,
         watched,
@@ -102,10 +108,10 @@ fn change(commands: Commands) -> Result<Plan, InstallError> {
         let put_back = typed(put_back)?;
         description.push(format!("If it fails, this puts that back:\n{put_back}"));
     }
-    Ok(Plan::Change(Change {
+    Ok(Plan::Change(Box::new(Change {
         description: as_shown(&description.join("\n\n")),
         step: Step::Run(commands),
-    }))
+    })))
 }
 
 impl Commands {
