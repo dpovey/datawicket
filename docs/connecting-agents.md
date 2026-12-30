@@ -19,7 +19,7 @@ If the settings of an agent cannot be read, the list says so and why, and **Add 
 | Cursor | `~/.cursor` is there | `~/.cursor/mcp.json` does |
 | T3 Code | `~/.t3` is there | `~/.t3/userdata/settings.json` does, for all projects |
 
-A Claude Code profile in any other folder is not found. For one, run the command from the table below with `env CLAUDE_CONFIG_DIR=<folder>` in front of it.
+When `claude` itself is not found, its other profiles are left out too. A Claude Code profile in any other folder is not found. For one, run the command from the table below with `env CLAUDE_CONFIG_DIR=<folder>` in front of it.
 
 All Claude Code profiles run the same program, so to DataWicket they are one agent. Once you allow one, the others have the same access and you are not asked again.
 

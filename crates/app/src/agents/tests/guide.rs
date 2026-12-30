@@ -267,14 +267,41 @@ fn an_old_entry_that_is_lost_later_waits_its_turn(cx: &mut TestAppContext) {
     click("Make this change", cx);
     let is_lost = |step: &Step| matches!(step, Step::NotPutBack { .. });
     wait_until(cx, |cx| is_at((&services, work.clone()), is_lost, cx));
-    for (said, program) in [("from before", CLAUDE), ("from work", work)] {
-        look_at_it(cx);
-        click("Copy the old entry", cx);
-        let copied = cx.read_from_clipboard().unwrap().text().unwrap();
-        assert!(copied.contains(said));
-        click("I have it, close", cx);
-        assert!(!is_at((&services, program), is_lost, cx));
-    }
+
+    look_at_it(cx);
+    click("I have it, close", cx);
+    // The second of a double click.
+    click("I have it, close", cx);
+    assert!(is_at((&services, work.clone()), is_lost, cx));
+    look_at_it(cx);
+    click("Copy the old entry", cx);
+    let copied = cx.read_from_clipboard().unwrap().text().unwrap();
+    assert!(copied.contains("from work"));
+}
+
+#[gpui::test]
+fn a_closed_window_stays_closed_while_nothing_is_lost(cx: &mut TestAppContext) {
+    let world = World::with_bridge();
+    world.add_program(("claude", CLAUDE_WRITES));
+    world.add_codex(r#"while [ ! -e "$HOME/go on" ]; do sleep 0.01; done"#);
+    let (services, _) = install("Add all", (&world, cx));
+    let first = cx.windows()[0];
+    cx.update_window(first, |_, window, _| window.remove_window())
+        .unwrap();
+    let is_done = |step: &Step| matches!(step, Step::Installed);
+    let windows_after = |cx: &mut TestAppContext, program: Program| {
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if is_at((&services, program.clone()), is_done, cx) {
+                return cx.windows().len();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("it was not added");
+    };
+    assert_eq!(windows_after(cx, CLAUDE), 0);
+    world.write(("go on", ""));
+    assert_eq!(windows_after(cx, Codex), 0);
 }
 
 #[gpui::test]

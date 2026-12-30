@@ -108,7 +108,8 @@ fn program((installer, guide): (&Installer, &Guide), cx: &Context<Guide>) -> Sta
                 .into_any_element(),
             connect((program, guide), cx).into_any_element(),
         ],
-        Step::Looking | Step::Installing => vec![muted("Adding…")],
+        Step::Looking => vec![muted("Looking…")],
+        Step::Installing => vec![muted("Adding…")],
         Step::Connected => vec![state(("Added", cx.tokens().green))],
         Step::Installed => vec![state(("Added. Restart it to finish", cx.tokens().green))],
         Step::NotFound => vec![

@@ -32,6 +32,8 @@ pub struct Guide {
     pub(super) scrolled: ScrollHandle,
     /// The same for the text that has its place.
     pub(super) read: ScrollHandle,
+    /// Another text can take the place of the one that a click was meant to close.
+    closing: Option<Guard>,
     shown: Option<(AnyWindowHandle, DialogId)>,
     /// The person quit while something could be lost, so the app quits after that.
     pub is_quitting: bool,
@@ -103,6 +105,7 @@ impl Guide {
             question: None,
             scrolled: ScrollHandle::new(),
             read: ScrollHandle::new(),
+            closing: None,
             shown: None,
             is_quitting: false,
             focus: cx.focus_handle(),
@@ -113,7 +116,11 @@ impl Guide {
     /// Whether nothing is lost when the guide or the app is closed now. It can be the only place
     /// that still has what the settings of a program said.
     pub fn can_go(&self) -> bool {
-        !self.has(|step| matches!(step, Step::Installing | Step::NotPutBack { .. }))
+        !self.has(|step| matches!(step, Step::Installing)) && !self.has_old_entry()
+    }
+
+    fn has_old_entry(&self) -> bool {
+        self.has(|step| matches!(step, Step::NotPutBack { .. }))
     }
 
     pub(super) fn installers(&self) -> &[Installer] {
@@ -280,6 +287,9 @@ impl Guide {
         };
         // The person has to see what failed.
         self.is_quitting &= matches!(next, Step::Installed | Step::NotPutBack { .. });
+        if next.has_text() {
+            self.closing = Some(Guard::new(cx.background_executor().now()));
+        }
         self.go_to((program, next), cx);
         self.go_on_quitting(cx);
     }
@@ -310,6 +320,15 @@ impl Guide {
         program: &Program,
         (window, cx): (&mut Window, &mut Context<Self>),
     ) {
+        let now = cx.background_executor().now();
+        if self
+            .closing
+            .as_mut()
+            .is_some_and(|it| !it.lets_through(now))
+        {
+            return;
+        }
+        self.closing = Some(Guard::new(now));
         self.focus.focus(window, cx);
         self.read_from_the_top();
         self.go_to((program, Step::Ready), cx);
@@ -331,7 +350,7 @@ impl Guide {
 
 /// Opens a window for an old entry when its own was closed. Every new one shows it.
 fn bring_back(guide: &Entity<Guide>, cx: &mut AsyncApp) {
-    let shown = guide.read_with(cx, |guide, _| guide.shown.filter(|_| !guide.can_go()));
+    let shown = guide.read_with(cx, |guide, _| guide.shown.filter(|_| guide.has_old_entry()));
     if let Some((window, _)) = shown
         && window.update(cx, |_, _, _| ()).is_err()
     {
