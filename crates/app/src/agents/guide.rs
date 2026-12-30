@@ -3,7 +3,7 @@
 use datawicket_mcp::{InstallError, Plan};
 use gpui::{
     AnyWindowHandle, App, AsyncApp, Context, Entity, FocusHandle, Focusable, ParentElement, Pixels,
-    ScrollHandle, Styled, Window, px,
+    ScrollHandle, Styled, Window, point, px,
 };
 use gpui_component::{WindowExt, dialog::DialogId};
 use tokio::task::{JoinError, spawn_blocking};
@@ -13,6 +13,7 @@ use super::{
     guard::Guard,
     installing::{Installer, Setup, Step},
     recipes::{Program, recipes},
+    t3_code,
 };
 use crate::{bridge::Bridge, main_window, sidebar::SavedConnections};
 
@@ -23,6 +24,9 @@ pub struct Guide {
     changes: SavedConnections,
     /// `None` when `datawicket-mcp` is missing.
     pub(super) installers: Option<[Installer; 3]>,
+    pub(super) t3_code: Option<t3_code::Request>,
+    /// How far the person has scrolled while there is no question.
+    pub(super) scrolled: ScrollHandle,
     shown: Option<(AnyWindowHandle, DialogId)>,
     /// The person quit while something could be lost, so the app quits after that.
     pub is_quitting: bool,
@@ -80,6 +84,8 @@ impl Guide {
             bridge: bridge.clone(),
             changes: changes.clone(),
             installers: None,
+            t3_code: None,
+            scrolled: ScrollHandle::new(),
             shown: None,
             is_quitting: false,
             focus: cx.focus_handle(),
@@ -101,6 +107,7 @@ impl Guide {
         let bridge = &self.setup.bridge;
         let is_shown = bridge.is_file() || self.has(Step::has_to_stay);
         let recipes = recipes(bridge).filter(|_| is_shown);
+        self.t3_code = t3_code::request(bridge).filter(|_| is_shown);
         let mut before = self.installers.take().into_iter().flatten();
         self.installers = recipes.map(|recipes| {
             recipes.map(|recipe| {
@@ -200,10 +207,11 @@ impl Guide {
     }
 
     pub(super) fn read_on(&self, by: Pixels, cx: &mut Context<Self>) {
-        let installers = self.installers.iter().flatten();
-        for installer in installers.filter(|it| it.step.is_question()) {
-            installer.read_on(by);
-        }
+        let mut installers = self.installers.iter().flatten();
+        let asking = installers.find(|it| it.step.is_question());
+        let read = asking.map_or(&self.scrolled, |it| &it.read);
+        let to = (read.offset().y - by).clamp(-read.max_offset().y, px(0.));
+        read.set_offset(point(px(0.), to));
         cx.notify();
     }
 

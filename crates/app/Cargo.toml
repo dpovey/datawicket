@@ -48,6 +48,7 @@ tray-icon.workspace = true
 tree-sitter.workspace = true
 tree-sitter-javascript.workspace = true
 unicode-properties.workspace = true
+url.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true

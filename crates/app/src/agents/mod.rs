@@ -22,6 +22,7 @@ mod serving;
 mod sheet;
 mod sheet_view;
 mod small_window;
+mod t3_code;
 #[cfg(test)]
 mod tests;
 mod ticks;

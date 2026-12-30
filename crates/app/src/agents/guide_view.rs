@@ -14,6 +14,7 @@ use super::{
     guide::Guide,
     installing::{Installer, Step},
     recipes::{Program, Recipe},
+    t3_code::{self, Request},
 };
 
 /// What the dialog and the edge of the window take from the height for a question.
@@ -31,41 +32,77 @@ fn in_view(installers: &[Installer; 3]) -> impl Iterator<Item = &Installer> {
     shown.filter(move |it| !asks || it.step.is_question())
 }
 
-fn section((installer, guide): (&Installer, &Guide), cx: &Context<Guide>) -> Stateful<Div> {
-    let recipe = &installer.recipe;
+/// What a section shows above the text to copy.
+struct Heading {
+    name: &'static str,
+    hint: &'static str,
+    text: SharedString,
+    button: Button,
+}
+
+fn section(heading: Heading, cx: &Context<Guide>) -> Stateful<Div> {
+    let text = heading.text.clone();
     div()
-        .id(recipe.program.name())
+        .id(heading.name)
         .min_h_0()
         .pt(px(12.))
         .flex()
         .flex_col()
         .gap(px(8.))
-        .child(heading((recipe, guide), cx))
-        .child(code_box(recipe.text.clone(), cx).flex_shrink_0())
-        .children(outcome(installer, cx))
+        .child(heading.row(cx))
+        .child(code_box(text, cx).flex_shrink_0())
 }
 
-fn heading((recipe, guide): (&Recipe, &Guide), cx: &Context<Guide>) -> Div {
+fn program((installer, guide): (&Installer, &Guide), cx: &Context<Guide>) -> Stateful<Div> {
+    let heading = install((&installer.recipe, guide), cx);
+    section(heading, cx).children(outcome(installer, cx))
+}
+
+fn t3_code(request: &Request, cx: &Context<Guide>) -> Stateful<Div> {
+    let link = request.link.clone();
+    let heading = Heading {
+        name: t3_code::NAME,
+        hint: "Send this in a new thread.",
+        text: request.text.clone(),
+        button: Button::new("Open T3 Code")
+            .debug_selector(|| "Open T3 Code".to_owned())
+            .on_click(move |_, _, cx| cx.open_url(&link)),
+    };
+    section(heading, cx)
+}
+
+fn install((recipe, guide): (&Recipe, &Guide), cx: &Context<Guide>) -> Heading {
     let program = recipe.program;
     let install = Button::new("Install")
         .debug_selector(|| format!("Install {}", program.name()))
         // Still a button, or the keyboard would lose its place.
         .when(!guide.can_look(), |button| button.opacity(0.5))
         .on_click(cx.listener(move |guide, _, _, cx| guide.look(program, cx)));
-    div()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .child(div().font_weight(FontWeight::MEDIUM).child(program.name()))
-        .child(
-            div()
-                .flex_1()
-                .text_size(px(12.))
-                .text_color(cx.tokens().muted)
-                .child(recipe.hint),
-        )
-        .child(copy(("Copy", recipe.text.clone())))
-        .child(install)
+    Heading {
+        name: program.name(),
+        hint: recipe.hint,
+        text: recipe.text.clone(),
+        button: install,
+    }
+}
+
+impl Heading {
+    fn row(self, cx: &Context<Guide>) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(div().font_weight(FontWeight::MEDIUM).child(self.name))
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(12.))
+                    .text_color(cx.tokens().muted)
+                    .child(self.hint),
+            )
+            .child(copy(("Copy", self.text)))
+            .child(self.button)
+    }
 }
 
 fn outcome(installer: &Installer, cx: &Context<Guide>) -> Option<AnyElement> {
@@ -203,6 +240,20 @@ fn to_read((text, read): (String, &ScrollHandle), cx: &Context<Guide>) -> Div {
         .child(div().absolute().inset_0().child(bar))
 }
 
+fn scrolling((all, scrolled): (Div, &ScrollHandle), room: Pixels) -> Div {
+    let all = div()
+        .id("guide")
+        .max_h(room)
+        .overflow_y_scroll()
+        .track_scroll(scrolled)
+        .child(all);
+    let bar = Scrollbar::vertical(scrolled);
+    div()
+        .relative()
+        .child(all)
+        .child(div().absolute().inset_0().child(bar))
+}
+
 fn code_box(text: SharedString, cx: &Context<Guide>) -> Div {
     let tokens = cx.tokens();
     code_text(text)
@@ -217,19 +268,30 @@ impl Render for Guide {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let room = window.viewport_size().height - AROUND;
         let content = match &self.installers {
-            Some(installers) => div()
-                .flex()
-                .flex_col()
-                .when(has_question(installers), |guide| guide.max_h(room))
-                .child(
-                    div()
-                        .text_color(cx.tokens().muted)
-                        .child(match self.is_quitting {
-                            true => "DataWicket will quit after setup.",
-                            false => "Choose database access when the agent first connects.",
-                        }),
-                )
-                .children(in_view(installers).map(|installer| section((installer, self), cx))),
+            Some(installers) => {
+                let all = div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .text_color(cx.tokens().muted)
+                            .child(match self.is_quitting {
+                                true => "DataWicket will quit after setup.",
+                                false => "Choose database access when the agent first connects.",
+                            }),
+                    )
+                    .children(in_view(installers).map(|installer| program((installer, self), cx)))
+                    .children(
+                        self.t3_code
+                            .as_ref()
+                            .filter(|_| !has_question(installers))
+                            .map(|request| t3_code(request, cx)),
+                    );
+                // Only the text to read gives way to a question.
+                let all = all.when(has_question(installers), |all| all.max_h(room));
+                // Also around a question, or the keyboard would lose its place.
+                scrolling((all, &self.scrolled), room)
+            }
             None => div().child(format!(
                 "{BRIDGE_NAME} is missing next to this copy of DataWicket, so agents cannot connect to it. Install DataWicket again."
             )),

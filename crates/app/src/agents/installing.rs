@@ -4,7 +4,7 @@ use std::{mem, path::PathBuf, sync::Arc, time::Instant};
 
 use datawicket_core::text::escape_controls;
 use datawicket_mcp::{AgentProgram, Change, Install, InstallError};
-use gpui::{App, Pixels, ScrollHandle, point, px};
+use gpui::{App, ScrollHandle};
 
 use super::{
     guard::Guard,
@@ -27,14 +27,6 @@ pub struct Installer {
     pub step: Step,
     /// How far the person has read what the step says.
     pub read: ScrollHandle,
-}
-
-impl Installer {
-    pub fn read_on(&self, by: Pixels) {
-        let end = -self.read.max_offset().y;
-        let to = (self.read.offset().y - by).clamp(end, px(0.));
-        self.read.set_offset(point(px(0.), to));
-    }
 }
 
 /// Never log one, because what the settings said before can hold keys.

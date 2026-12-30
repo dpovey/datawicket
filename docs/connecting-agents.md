@@ -28,6 +28,8 @@ Each of these shows what it will do and asks `Go on? [y/N]`. Nothing is run or w
 { "mcpServers": { "datawicket": { "command": "/Applications/DataWicket.app/Contents/MacOS/datawicket-mcp" } } }
 ```
 
+T3 Code has no command to add a server, so it is only in the app. **Open T3 Code** starts a new thread with a request to its agent, and you press Send. The agent then adds DataWicket for all projects, which works only in a thread with full access. To keep it to one project, say so in the request before you send it. Every agent in T3 Code can use it then, whichever model it runs.
+
 - `<path>` is where `datawicket-mcp` really is, also when you started it through a link.
 - If the entry is there already, nothing changes. If there is another one called `datawicket`, you see the old one before it is replaced.
 - `claude` and `codex` must be in your `PATH`.
@@ -48,6 +50,8 @@ The first time an agent uses one of the tools, DataWicket asks **Let Claude Code
 **Allow** saves this, and you are not asked again. **Block** refuses it until you unblock it on the Agents page. **Not now** only closes the question. As long as the agent waits, ten minutes at most, **Answer** on the Agents page opens it again. After that you are not asked about the same program for ten minutes.
 
 After three questions in ten minutes that ended without an Allow or a Block, new ones no longer open by themselves. They wait on the Agents page too.
+
+T3 Code starts `datawicket-mcp` itself. You are asked about T3 Code once, and all its threads share that access.
 
 Access covers every program that the agent starts. It lapses when it is not used for 90 days, or 30 days for an unverified agent.
 
@@ -122,7 +126,7 @@ claude mcp remove --scope user datawicket
 codex mcp remove datawicket
 ```
 
-For Cursor, delete `datawicket` from `~/.cursor/mcp.json`.
+For Cursor, delete `datawicket` from `~/.cursor/mcp.json`. For T3 Code, ask an agent in it to remove the server.
 
 ## When something goes wrong
 

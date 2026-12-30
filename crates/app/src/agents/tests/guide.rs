@@ -191,6 +191,40 @@ fn a_program_that_is_not_found_can_still_be_copied(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn t3_code_opens_with_the_request_that_is_shown(cx: &mut TestAppContext) {
+    let world = World::with_bridge();
+    let (services, cx) = open_guide(&world, cx);
+    let shown = services
+        .guide
+        .read_with(cx, |guide, _| guide.t3_code.clone());
+    click("Open T3 Code", cx);
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        shown.map(|it| it.link).as_deref()
+    );
+
+    click("Install Cursor", cx);
+    asks_about((&services, Cursor), cx);
+    look_at_it(cx);
+    assert!(cx.debug_bounds("Open T3 Code").is_none());
+}
+
+#[gpui::test]
+fn the_smallest_window_shows_every_agent_with_the_arrows(cx: &mut TestAppContext) {
+    let world = World::with_bridge();
+    let (_services, cx) = open_guide(&world, cx);
+    let smallest = size(px(880.), px(520.));
+    cx.simulate_resize(smallest);
+    for _ in 0..20 {
+        cx.simulate_keystrokes("down");
+    }
+    let last = cx.debug_bounds("Open T3 Code").unwrap();
+    assert!(last.bottom() < smallest.height);
+    click("Open T3 Code", cx);
+    assert!(cx.opened_url().is_some());
+}
+
+#[gpui::test]
 fn a_program_that_fails_leaves_the_settings_and_says_so(cx: &mut TestAppContext) {
     let world = World::with_bridge();
     world.add_program(("codex", "echo no >&2; exit 1"));
