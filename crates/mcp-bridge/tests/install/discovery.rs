@@ -54,7 +54,7 @@ fn t3_code_is_connected_when_it_starts_this_bridge() {
 
     let with = |entry: &str| format!(r#"{{ "mcpServers": {{ "datawicket": {entry} }} }}"#);
     let transport =
-        |path| format!(r#"{{ "type": "stdio", "command": "{path}", "args": [], "env": {{}} }}"#);
+        |path| format!(r#"{{ "type": "stdio", "command": "{path}", "args": [], "env": [] }}"#);
     let ours = transport(BRIDGE);
     for (settings, expected) in [
         ("{}".to_owned(), T3Code::Found),

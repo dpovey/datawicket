@@ -113,7 +113,7 @@ pub(crate) fn can_hold_keys(entry: &str) -> bool {
     })
 }
 
-/// Claude Code writes down more than it is told to, without a meaning.
+/// Claude Code and T3 Code write down more than they are told to, without a meaning.
 pub(crate) fn is_only((entry, bridge): (&CstObject, &str)) -> bool {
     let has_no_meaning = |member: &CstObjectProp| {
         let Some(value) = member.value() else {
@@ -122,10 +122,12 @@ pub(crate) fn is_only((entry, bridge): (&CstObject, &str)) -> bool {
         match member.decoded_name().as_deref() {
             Some("command") => is_text((&value, bridge)),
             Some("type") => is_text((&value, "stdio")),
-            Some("args") => value.as_array().is_some_and(|it| it.elements().is_empty()),
-            Some("env") => value
-                .as_object()
-                .is_some_and(|it| it.properties().is_empty()),
+            Some("args") => is_empty_list(&value),
+            // A list in T3 Code.
+            Some("env") => {
+                let object = value.as_object();
+                object.is_some_and(|it| it.properties().is_empty()) || is_empty_list(&value)
+            }
             Some(_) | None => false,
         }
     };
@@ -134,6 +136,11 @@ pub(crate) fn is_only((entry, bridge): (&CstObject, &str)) -> bool {
         && members
             .iter()
             .any(|member| member.decoded_name().as_deref() == Some("command"))
+}
+
+fn is_empty_list(value: &CstNode) -> bool {
+    let list = value.as_array();
+    list.is_some_and(|it| it.elements().is_empty())
 }
 
 fn is_text((value, expected): (&CstNode, &str)) -> bool {

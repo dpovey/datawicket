@@ -228,7 +228,8 @@ fn t3_code_that_is_connected_has_nothing_to_press(cx: &mut TestAppContext) {
     let world = World::with_bridge();
     let bridge = world.folder.path().join(BRIDGE_NAME);
     fs::create_dir(world.folder.path().join(".t3/userdata")).unwrap();
-    let transport = serde_json::json!({ "type": "stdio", "command": bridge });
+    let transport =
+        serde_json::json!({ "type": "stdio", "command": bridge, "args": [], "env": [] });
     let server = serde_json::json!({ "enabled": true, "transport": transport });
     let settings = serde_json::json!({ "mcpServers": { "datawicket": server } });
     world.write((".t3/userdata/settings.json", &settings.to_string()));
