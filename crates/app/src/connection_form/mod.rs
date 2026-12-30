@@ -46,7 +46,7 @@ pub enum Subject {
     Saved(ConnectionId),
 }
 
-/// The connection is saved, and the form done.
+/// The form is done, and this is the connection to open.
 pub struct Saved(pub ConnectionId);
 
 pub struct ConnectionForm {
@@ -65,8 +65,9 @@ pub struct ConnectionForm {
     trouble: Option<Trouble>,
     work: Option<Work>,
     is_saving: bool,
-    /// None is saved, though the connection signs in with one.
-    lacks_password: bool,
+    /// No password is saved, though the connection signs in with one. Holds what to open once it is:
+    /// this connection, or the writer that reads from it.
+    lacks_password_for: Option<ConnectionId>,
     scroll: ScrollHandle,
     services: Services,
     _events: Vec<Subscription>,
@@ -117,7 +118,7 @@ impl ConnectionForm {
             trouble: None,
             work: None,
             is_saving: false,
-            lacks_password: false,
+            lacks_password_for: None,
             scroll: ScrollHandle::new(),
             services,
         };
@@ -126,9 +127,17 @@ impl ConnectionForm {
         form
     }
 
-    /// The connection could not be opened, because no password is saved for it.
-    pub fn ask_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.lacks_password = true;
+    pub fn subject(&self) -> Subject {
+        self.subject
+    }
+
+    /// `opened` could not be opened, because no password is saved for the connection of this form.
+    pub fn ask_password(
+        &mut self,
+        opened: ConnectionId,
+        (window, cx): (&mut Window, &mut Context<Self>),
+    ) {
+        self.lacks_password_for = Some(opened);
         self.gap = self.draft.gap(PasswordBox::Empty);
         self.show_hints(window, cx);
         cx.notify();
@@ -157,12 +166,18 @@ impl ConnectionForm {
             || is_typed(&self.boxes.password)
     }
 
+    /// The field is not there for another way to sign in, which can be picked meanwhile.
+    fn asks_password(&self) -> bool {
+        self.lacks_password_for.is_some()
+            && self.draft.connection().sign_in.kind() == SignInKind::Password
+    }
+
     /// Editing a connection does not ask for its password again, unless it now leads elsewhere.
     fn has_saved_password(&self) -> bool {
         match self.subject {
             Subject::New(_) => false,
             Subject::Saved(_) => {
-                !self.lacks_password
+                self.lacks_password_for.is_none()
                     && self.original.sign_in.kind() == SignInKind::Password
                     && has_same_destination(&self.original, &self.draft.connection())
             }

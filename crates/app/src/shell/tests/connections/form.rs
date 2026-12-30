@@ -2,7 +2,7 @@
 
 use std::{env, fs, path::Path, process::Command};
 
-use datawicket_core::connection::{Connection, EngineId, SignIn};
+use datawicket_core::connection::{Connection, EngineId, Reader, ReaderSource, SignIn};
 use gpui::ClipboardItem;
 
 use super::*;
@@ -192,7 +192,7 @@ fn a_password_is_never_printed() {
         .output()
         .unwrap();
     assert!(output.status.success());
-    assert!(holds(&output.stdout, "5 passed"));
+    assert!(holds(&output.stdout, "8 passed"));
     assert!(
         ![output.stdout, output.stderr]
             .iter()
@@ -200,17 +200,34 @@ fn a_password_is_never_printed() {
     );
 }
 
-#[gpui::test]
-fn a_click_asks_for_a_password_that_is_not_saved(cx: &mut TestAppContext) {
-    let shop = Connection {
+/// Signs in with a password that is not saved.
+fn without_password(name: &str) -> Connection {
+    Connection {
+        name: name.to_owned(),
         engine: EngineId("postgres".to_owned()),
         sign_in: SignIn::Password,
         ..connection(Environment::Development)
-    };
+    }
+}
+
+impl Opened<'_> {
+    fn click_row(&mut self, row: usize) {
+        let row = self.sidebar(|sidebar, _| sidebar.place_in_row(row, 0.5));
+        self.cx.simulate_click(row, Modifiers::none());
+    }
+
+    fn enter_password(&mut self) {
+        self.cx.simulate_input(PASSWORD);
+        self.cx.simulate_keystrokes("enter");
+    }
+}
+
+#[gpui::test]
+fn a_click_asks_for_a_password_that_is_not_saved(cx: &mut TestAppContext) {
+    let shop = without_password("shop");
     let id = shop.id;
     let mut it = open_on(World::with_urls(vec![shop]), "", cx);
-    let row = it.sidebar(|sidebar, _| sidebar.place_in_row(0, 0.5));
-    it.cx.simulate_click(row, Modifiers::none());
+    it.click_row(0);
     it.wait_for(Opened::open_tabs, &1);
     assert_eq!(it.rows(), ["shop*", "(NeedsPassword)"]);
     assert_eq!(it.statuses(), [Status::NeedsPassword(id)]);
@@ -220,11 +237,63 @@ fn a_click_asks_for_a_password_that_is_not_saved(cx: &mut TestAppContext) {
     it.cx.run_until_parked();
     assert_eq!(it.open_tabs(), 1);
 
-    // The keyboard is in the password field already.
-    it.cx.simulate_input(PASSWORD);
-    it.cx.simulate_keystrokes("enter");
+    it.enter_password();
     it.wait_for_rows(&["shop*", "(Empty)"]);
     assert_eq!(it.open_tabs(), 0);
     assert_eq!(it.statuses(), [Status::Open]);
-    assert_eq!(*it.database.passwords.lock().unwrap(), [PASSWORD]);
+    assert_eq!(it.used_passwords(), 1);
+}
+
+#[gpui::test]
+fn a_form_that_is_open_already_takes_the_password_in_its_field(cx: &mut TestAppContext) {
+    let mut it = open_on(World::with_urls(vec![without_password("shop")]), "", cx);
+    it.cx.simulate_keystrokes("down");
+    it.form_from("cmd-e");
+    it.click_row(0);
+    it.wait_for_rows(&["shop*", "(NeedsPassword)"]);
+    it.enter_password();
+    it.wait_for_rows(&["shop*", "(Empty)"]);
+    assert_eq!((it.open_tabs(), it.used_passwords()), (0, 1));
+}
+
+#[gpui::test]
+fn the_password_of_a_reader_opens_the_pair(cx: &mut TestAppContext) {
+    let reader = without_password("reader");
+    let mut writer = Connection {
+        sign_in: SignIn::None,
+        ..without_password("writer")
+    };
+    writer.target.reader = Some(Reader {
+        source: ReaderSource::Saved(reader.id),
+        fallback: false,
+    });
+    let lacking = reader.id;
+    let mut it = open_on(World::with_urls(vec![writer, reader]), "", cx);
+    it.click_row(0);
+    it.wait_for(Opened::open_tabs, &1);
+    assert!(it.statuses().contains(&Status::NeedsPassword(lacking)));
+
+    it.enter_password();
+    it.wait_for_rows(&["writer*", "(Empty)"]);
+    assert_eq!(it.open_tabs(), 0);
+}
+
+#[gpui::test]
+fn a_late_answer_does_not_take_the_keyboard(cx: &mut TestAppContext) {
+    let world = World::with_urls(vec![without_password("shop"), without_password("orders")]);
+    let mut it = open_on(world, "", cx);
+    it.database.is_slow.send_replace(true);
+    it.click_row(0);
+    it.cx.simulate_keystrokes("cmd-t");
+    it.database.is_slow.send_replace(false);
+    let fails = |it: &mut Opened<'_>| {
+        let statuses = it.statuses();
+        let lacking = statuses.iter();
+        lacking
+            .filter(|it| matches!(it, Status::NeedsPassword(_)))
+            .count()
+    };
+    it.wait_for(fails, &1);
+    // Only the console.
+    assert_eq!(it.open_tabs(), 1);
 }

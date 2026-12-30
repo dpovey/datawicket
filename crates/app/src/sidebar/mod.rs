@@ -98,11 +98,17 @@ pub enum InFront {
 pub enum SidebarEvent {
     NewQuery(ConnectionId),
     OpenForm(Subject),
-    /// Opens the form of a connection that has none.
-    AskPassword(ConnectionId),
+    AskPassword(MissingPassword),
     OpenObject(ConnectionId, ObjectRef, OpenAs),
     /// Other folders are collapsed now.
     Folded,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MissingPassword {
+    pub opened: ConnectionId,
+    /// Has none saved. Of a pair, this can be the reader.
+    pub lacking: ConnectionId,
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
@@ -330,6 +336,12 @@ impl Sidebar {
     fn is_left(&self, (window, cx): (&Window, &App)) -> bool {
         matches!(self.in_front, Some(InFront::Object(..)))
             && !self.list.contains_focused(window, cx)
+    }
+
+    /// Opening takes a while. Who went on to something else meanwhile must not find the keyboard in
+    /// the password field of this connection.
+    pub fn is_waited_for(&self, id: ConnectionId, (window, cx): (&Window, &App)) -> bool {
+        self.list.contains_focused(window, cx) && self.selected_item() == Some(Item::Connection(id))
     }
 
     /// What a click or Return does.

@@ -16,7 +16,7 @@ use super::{
     OpenTab, Purpose, Shell,
     layout::{SavedTab, TabKind},
     pages::{Page, open_page},
-    view::{FormReason, OpenView, open_form},
+    view::{OpenView, open_form},
 };
 use crate::{
     actions::{
@@ -25,7 +25,7 @@ use crate::{
         ShowSavedQueries, ShowSettings, ToggleDetails, ToggleSidebar, Zoom,
     },
     alert::{self, Afterwards},
-    connection_form::Subject,
+    connection_form::{ConnectionForm, Subject},
     console::only_connection,
     data::{ObjectTab, TabEvent},
     error::AppError,
@@ -33,7 +33,7 @@ use crate::{
         Detail, Item, Kind, Label, LookFor, OpenAs, OpenFound, Palette, PaletteEvent, Target,
     },
     services::KnownConnection,
-    sidebar::{SidebarEvent, holds_rows},
+    sidebar::{MissingPassword, SidebarEvent, holds_rows},
     structure::has_details,
 };
 
@@ -63,7 +63,7 @@ impl Shell {
             }))
             .on_action(cx.listener(|shell, _: &NewConnection, window, cx| {
                 let folder = shell.connections.read(cx).folder_for_new(cx);
-                shell.open_form((Subject::New(folder), FormReason::Edit), (window, cx));
+                shell.open_form(Subject::New(folder), (window, cx));
             }))
             .on_action(cx.listener(|shell, _: &NewFolder, window, cx| {
                 shell.go_to_connections(window, cx);
@@ -146,11 +146,9 @@ impl Shell {
     ) {
         match event {
             SidebarEvent::OpenForm(subject) => {
-                self.open_form((*subject, FormReason::Edit), (window, cx));
+                self.open_form(*subject, (window, cx));
             }
-            SidebarEvent::AskPassword(id) => {
-                self.open_form((Subject::Saved(*id), FormReason::NoPassword), (window, cx));
-            }
+            SidebarEvent::AskPassword(missing) => self.ask_password(*missing, (window, cx)),
             SidebarEvent::OpenObject(connection, object, open_as) => {
                 let found = OpenFound {
                     target: Target::Object(*connection, object.clone()),
@@ -169,25 +167,51 @@ impl Shell {
         }
     }
 
+    /// `None` when the connection is gone.
     fn open_form(
         &mut self,
-        (subject, reason): (Subject, FormReason),
+        subject: Subject,
         (window, cx): (&mut Window, &mut Context<Self>),
-    ) {
-        let purpose = Purpose::Form(subject);
-        let open = self.tabs.iter().position(|tab| tab.purpose == purpose);
-        match (subject, open) {
-            (Subject::Saved(_), Some(position)) => self.tabs.activate(position),
+    ) -> Option<Entity<ConnectionForm>> {
+        let open = self.tabs.iter().enumerate().find_map(|(position, tab)| {
+            let Purpose::Form(form) = &tab.purpose else {
+                return None;
+            };
+            (form.read(cx).subject() == subject).then(|| (position, form.clone()))
+        });
+        let form = match (subject, open) {
+            (Subject::Saved(_), Some((position, form))) => {
+                self.tabs.activate(position);
+                form
+            }
             (Subject::New(_), _) | (Subject::Saved(_), None) => {
                 let id = TabId::generate();
-                let Some(form) = open_form((subject, reason, id), &self.services, (window, cx))
-                else {
-                    return;
-                };
-                let tab = OpenTab::showing(form, (id, purpose), (window, cx));
+                let (form, view) = open_form((subject, id), &self.services, (window, cx))?;
+                let tab = OpenTab::showing(view, (id, Purpose::Form(form.clone())), (window, cx));
                 self.tabs.open(tab);
+                form
             }
+        };
+        self.show_active_tab(window, cx);
+        Some(form)
+    }
+
+    fn ask_password(
+        &mut self,
+        missing: MissingPassword,
+        (window, cx): (&mut Window, &mut Context<Self>),
+    ) {
+        let sidebar = self.connections.read(cx);
+        if !sidebar.is_waited_for(missing.opened, (window, cx)) {
+            return;
         }
+        let Some(form) = self.open_form(Subject::Saved(missing.lacking), (window, cx)) else {
+            return;
+        };
+        form.update(cx, |form, cx| {
+            form.ask_password(missing.opened, (window, cx))
+        });
+        // The keyboard goes to the password now.
         self.show_active_tab(window, cx);
     }
 

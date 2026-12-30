@@ -53,7 +53,9 @@ impl Boxes {
                         form.forget_test(cx);
                     }
                     // It is all that the form was opened for.
-                    InputEvent::PressEnter { .. } if form.lacks_password => form.save(window, cx),
+                    InputEvent::PressEnter { .. } if form.lacks_password_for.is_some() => {
+                        form.save(window, cx)
+                    }
                     InputEvent::PressEnter { .. } | InputEvent::Focus | InputEvent::Blur => {}
                 },
             );
