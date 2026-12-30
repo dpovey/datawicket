@@ -103,7 +103,16 @@ fn a_program_that_adds_nothing_did_not_install() {
     }
 }
 
-const OLD: &str = r#"{ "command": "/it's/old/datawicket-mcp", "args": [], "env": {} }"#;
+/// Starts another copy of the program.
+fn old_entry(home: &Home) -> String {
+    let copy = "it's/old/datawicket-mcp";
+    home.write((copy, ""));
+    let command = home.path(copy);
+    format!(
+        r#"{{ "command": "{}", "args": [], "env": {{}} }}"#,
+        command.display()
+    )
+}
 
 /// Removes and puts back like Claude Code, which writes it with other spaces. What it does to add
 /// one comes on top.
@@ -123,15 +132,16 @@ fn fake_claude((home, add): (&Home, &str)) -> AgentProgram {
 #[test]
 fn claudes_old_entry_is_shown_and_comes_back_when_adding_fails() {
     let home = Home::new();
-    home.write((CLAUDE, &claudes(OLD)));
+    let old = old_entry(&home);
+    home.write((CLAUDE, &claudes(&old)));
     let claude = fake_claude((&home, "exit 1"));
     let shown = home.shown(claude.clone());
     let absolute = home.path("agent");
     assert!(shown.contains(absolute.to_str().unwrap()));
-    assert!(shown.contains(OLD));
+    assert!(shown.contains(&old));
     let refused = home.installs(claude);
     assert!(matches!(refused, Err(InstallError::Refused(_))));
-    let entry = OLD.replace(' ', "");
+    let entry = old.replace(' ', "");
     let expected = format!(r#"{{"mcpServers":{{"datawicket":{entry}}}}}"#);
     assert_eq!(home.read(CLAUDE), expected);
 }
@@ -147,13 +157,14 @@ fn an_entry_that_cannot_be_put_back_is_given_to_the_user() {
         r#"printf '#!/bin/sh\necho %s > "$HOME/.claude.json"' "'{ \"mcpServers\": { \"datawicket\": {} } }'" > "$HOME/agent"; exit 1"#,
     ] {
         let home = Home::new();
-        home.write((CLAUDE, &claudes(OLD)));
+        let old = old_entry(&home);
+        home.write((CLAUDE, &claudes(&old)));
         let refused = home.installs(fake_claude((&home, adds)));
         let Err(InstallError::NotPutBack { file, entry, .. }) = refused else {
             panic!("{refused:?}")
         };
         assert_eq!(file, home.path(CLAUDE));
-        assert_eq!(entry, OLD);
+        assert_eq!(entry, old);
     }
 }
 
@@ -166,8 +177,15 @@ fn an_old_entry_with_keys_is_not_handed_to_a_program() {
         r#"{ "url": "https://example.com?key=secret" }"#,
         r#"{ "command": "/old/datawicket-mcp", "args": ["--key", "secret"] }"#,
         r#"{ "command": "/old --key=secret" }"#,
+        r#"{ "command": "env KEY=secret /old/datawicket-mcp" }"#,
+        r#"{ "command": "HOME/copy/datawicket-mcp" /* secret */ }"#,
     ] {
         let home = Home::new();
+        home.write(("copy/datawicket-mcp", ""));
+        let old = &old.replace(
+            "HOME",
+            home.path("").to_str().unwrap().trim_end_matches('/'),
+        );
         home.write((CLAUDE, &claudes(old)));
         let claude = fake_claude((&home, "exit 1"));
         assert!(!home.shown(claude.clone()).contains("add-json"));
@@ -175,7 +193,7 @@ fn an_old_entry_with_keys_is_not_handed_to_a_program() {
         let Err(InstallError::NotPutBack { entry, .. }) = refused else {
             panic!("{refused:?}")
         };
-        assert_eq!(entry, old);
+        assert_eq!(entry, *old);
         assert!(!home.read("calls").contains("secret"));
     }
 }
@@ -188,7 +206,7 @@ fn nothing_runs_when_the_entry_is_not_the_one_that_was_shown() {
     let Plan::Change(change) = home.plan(claude).unwrap() else {
         panic!("nothing to do")
     };
-    home.write((CLAUDE, &claudes(OLD)));
+    home.write((CLAUDE, &as_claude_writes("/other")));
     assert!(matches!(change.apply(), Err(InstallError::Changed(_))));
     assert!(!home.path("calls").exists());
 }

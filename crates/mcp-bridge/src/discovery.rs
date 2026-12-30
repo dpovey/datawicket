@@ -54,8 +54,8 @@ impl ClaudeProfile {
 }
 
 fn is_plain(name: &str) -> bool {
-    name.chars()
-        .all(|it| it.is_alphanumeric() || " ._-".contains(it))
+    let is_plain = |it: char| it.is_ascii_alphanumeric() || " ._-".contains(it);
+    name.chars().all(is_plain) && !name.ends_with(' ')
 }
 
 /// Also when nobody can tell. Reading the file says why then.

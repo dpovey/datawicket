@@ -16,6 +16,19 @@ pub(crate) const SERVERS: &str = "mcpServers";
 /// Claude Code keeps its history in the same file.
 const LARGEST_FILE: u64 = 256 * 1024 * 1024;
 
+const STRICT: ParseOptions = ParseOptions {
+    allow_comments: false,
+    allow_loose_object_property_names: false,
+    allow_trailing_commas: false,
+    allow_missing_commas: false,
+    allow_single_quoted_strings: false,
+    allow_hexadecimal_numbers: false,
+    allow_unary_plus_numbers: false,
+    allow_bare_decimal_point_numbers: false,
+    allow_non_finite_numbers: false,
+    allow_extended_string_escapes: false,
+};
+
 #[derive(Debug)]
 pub(crate) enum ConfigError {
     /// Not in the format of the file, or something else where an object should be.
@@ -112,13 +125,21 @@ pub(crate) fn means_the_same((one, other): (&str, &str)) -> bool {
 
 /// Whether it starts another copy of this program and says nothing else, so that it holds no key.
 pub(crate) fn is_another_copy(entry: &str) -> bool {
+    // A comment can hold one too.
+    if parse_to_value(entry, &STRICT).is_err() {
+        return false;
+    }
     let Some(entry) = read(entry).ok().and_then(|entry| entry.object_value()) else {
         return false;
     };
     let command = member((&entry, "command")).ok().flatten();
     let command = command.and_then(|it| it.value()?.as_string_lit()?.decoded_value().ok());
     command.is_some_and(|command| {
-        Path::new(&command).file_name() == Some(BRIDGE_NAME.as_ref()) && is_only((&entry, &command))
+        let path = Path::new(&command);
+        path.is_absolute()
+            && path.is_file()
+            && path.file_name() == Some(BRIDGE_NAME.as_ref())
+            && is_only((&entry, &command))
     })
 }
 

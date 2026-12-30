@@ -30,6 +30,8 @@ fn claude_has_every_folder_that_it_has_used() {
         "claude-other/.claude.json",
         // Looks like another one, or adds a line.
         ".claude-work\u{200b}/.claude.json",
+        ".claude-work\u{3164}/.claude.json",
+        ".claude-work /.claude.json",
         ".claude-work\nCodex/.claude.json",
     ] {
         home.write((file, "{}"));
