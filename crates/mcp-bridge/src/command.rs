@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::{
     Change, ClaudeProfile, Install, InstallError, Plan, SERVER_NAME, Step, as_shown,
-    config::{Entry, LookUp, can_hold_keys, json_entry, means_the_same, read_file, toml_entry},
+    config::{Entry, LookUp, is_another_copy, json_entry, means_the_same, read_file, toml_entry},
     program::Program,
 };
 
@@ -51,7 +51,7 @@ pub(crate) fn claude(
             // `add` does not replace one.
             let remove = arguments(&[&["mcp", "remove"], &IN_CLAUDE]);
             // Every program on this Mac can see what others are started with.
-            let put_back = (!can_hold_keys(old))
+            let put_back = is_another_copy(old)
                 .then(|| arguments(&[&["mcp", "add-json"], &IN_CLAUDE, &[old]]));
             (vec![remove, add], put_back)
         }

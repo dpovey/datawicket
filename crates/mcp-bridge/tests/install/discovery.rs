@@ -1,4 +1,9 @@
-use std::{fs, path::Path};
+use std::{
+    fs::{self, Permissions},
+    os::unix::fs::PermissionsExt,
+    path::Path,
+    process::Command,
+};
 
 use datawicket_mcp::{AgentProgram, ClaudeProfile, InstallError, Plan, T3Code};
 
@@ -23,6 +28,9 @@ fn claude_has_every_folder_that_it_has_used() {
         ".claude/.claude.json",
         ".claude-file",
         "claude-other/.claude.json",
+        // Looks like another one, or adds a line.
+        ".claude-work\u{200b}/.claude.json",
+        ".claude-work\nCodex/.claude.json",
     ] {
         home.write((file, "{}"));
     }
@@ -101,10 +109,40 @@ fn t3_code_is_connected_when_it_starts_this_bridge() {
 }
 
 #[test]
+fn a_profile_that_cannot_be_looked_into_is_listed_and_says_so() {
+    let home = Home::new();
+    home.write((".claude-work/.claude.json", "{}"));
+    let folder = home.path(".claude-work");
+    let locked = |mode| fs::set_permissions(&folder, Permissions::from_mode(mode)).unwrap();
+    locked(0o000);
+    let profile = ClaudeProfile::Folder(folder.clone());
+    let all = ClaudeProfile::all(&home.path("")).unwrap();
+    let plan = home.plan(AgentProgram::Claude {
+        program: "claude".into(),
+        profile: profile.clone(),
+    });
+    locked(0o700);
+    assert!(all.contains(&profile));
+    assert!(matches!(plan, Err(InstallError::File { .. })));
+}
+
+#[test]
+fn settings_that_are_a_pipe_are_not_waited_for() {
+    let home = Home::new();
+    home.write((T3_SETTINGS, ""));
+    let settings = home.path(T3_SETTINGS);
+    fs::remove_file(&settings).unwrap();
+    let made = Command::new("/usr/bin/mkfifo").arg(&settings).status();
+    assert!(made.unwrap().success());
+    assert!(matches!(t3_code(&home), Err(InstallError::File { .. })));
+}
+
+#[test]
 fn settings_of_t3_code_that_are_not_understood_are_not_guessed_at() {
     let home = Home::new();
     for settings in [
         "{",
+        "[]",
         r#"{ "mcpServers": [] }"#,
         r#"{ "mcpServers": { "datawicket": { "enabled": true } } }"#,
     ] {

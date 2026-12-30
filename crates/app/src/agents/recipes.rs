@@ -6,8 +6,6 @@ use datawicket_mcp::ClaudeProfile;
 use datawicket_ui::Logo;
 use gpui::SharedString;
 
-use super::visible::visible_path;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Program {
     Claude(ClaudeProfile),
@@ -28,13 +26,16 @@ impl Program {
         }
     }
 
+    pub fn is_other_profile(&self) -> bool {
+        matches!(self, Self::Claude(ClaudeProfile::Folder(_)))
+    }
+
     /// The folder that tells one profile of a program from another.
     pub fn folder(&self) -> Option<SharedString> {
         match self {
             Self::Claude(ClaudeProfile::Folder(folder)) => {
-                // All of them are in the home folder.
-                let home = folder.parent().unwrap_or(folder);
-                Some(visible_path(folder, home).into())
+                let name = folder.file_name().unwrap_or(folder.as_os_str());
+                Some(format!("~/{}", name.to_string_lossy()).into())
             }
             Self::Claude(ClaudeProfile::Usual) | Self::Codex | Self::Cursor => None,
         }
@@ -81,15 +82,6 @@ pub fn recipe((program, bridge): (&Program, &Path)) -> Option<SharedString> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_profile_cannot_pass_for_another_one_or_add_lines() {
-        let label = |name| Program::Claude(ClaudeProfile::Folder(name)).label();
-        let work = label("/Users/me/.claude-work".into());
-        assert_eq!(work, "Claude Code in ~/.claude-work");
-        assert_ne!(label("/Users/me/.claude-work\u{200b}".into()), work);
-        assert!(!label("/Users/me/.claude-work\nCodex".into()).contains('\n'));
-    }
 
     #[test]
     fn commands_hold_any_path() {

@@ -15,7 +15,7 @@ If the settings of an agent cannot be read, the list says so and why, and **Add 
 | Agent | Found when | Added when |
 |---|---|---|
 | Claude Code, Codex | `claude` or `codex` is in your `PATH`, `/opt/homebrew/bin`, `/usr/local/bin` or `~/.local/bin` | Its settings start this copy of `datawicket-mcp` |
-| Another Claude Code profile | A folder in your home folder has a name that begins with `.claude-` and holds a `.claude.json` | The settings in that folder do |
+| Another Claude Code profile | A folder in your home folder has a name that begins with `.claude-` and has only letters, digits, spaces, `.`, `_` and `-`. It holds a `.claude.json` | The settings in that folder do |
 | Cursor | `~/.cursor` is there | `~/.cursor/mcp.json` does |
 | T3 Code | `~/.t3` is there | `~/.t3/userdata/settings.json` does, for all projects |
 

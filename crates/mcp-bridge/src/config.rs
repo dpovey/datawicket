@@ -2,6 +2,7 @@
 
 use std::{fs, io, path::Path};
 
+use datawicket_link::BRIDGE_NAME;
 use jsonc_parser::{
     ParseOptions,
     cst::{CstNode, CstObject, CstObjectProp, CstRootNode},
@@ -11,6 +12,9 @@ use jsonc_parser::{
 use crate::{InstallError, SERVER_NAME, file_error};
 
 pub(crate) const SERVERS: &str = "mcpServers";
+
+/// Claude Code keeps its history in the same file.
+const LARGEST_FILE: u64 = 256 * 1024 * 1024;
 
 #[derive(Debug)]
 pub(crate) enum ConfigError {
@@ -43,7 +47,14 @@ impl ConfigError {
 
 /// `None` when there is no file.
 pub(crate) fn read_file(file: &Path) -> Result<Option<String>, InstallError> {
-    match fs::read_to_string(file) {
+    let read = file.metadata().and_then(|found| {
+        // Opening a pipe can wait forever.
+        match found.is_file() && found.len() <= LARGEST_FILE {
+            true => fs::read_to_string(file),
+            false => Err(io::ErrorKind::InvalidData.into()),
+        }
+    });
+    match read {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         read => read.map(Some).map_err(file_error(file)),
     }
@@ -99,15 +110,15 @@ pub(crate) fn means_the_same((one, other): (&str, &str)) -> bool {
     value(one).is_some_and(|one| Some(one) == value(other))
 }
 
-/// Whether it gives its server something that can be a secret, also in an argument or a URL.
-pub(crate) fn can_hold_keys(entry: &str) -> bool {
-    let entry = read(entry).ok().and_then(|entry| entry.object_value());
-    entry.is_none_or(|entry| {
-        entry.properties().iter().any(|member| {
-            let name = member.decoded_name();
-            let is_empty = member.value().is_some_and(|it| is_empty(&it));
-            !matches!(name.as_deref(), Some("command" | "type")) && !is_empty
-        })
+/// Whether it starts another copy of this program and says nothing else, so that it holds no key.
+pub(crate) fn is_another_copy(entry: &str) -> bool {
+    let Some(entry) = read(entry).ok().and_then(|entry| entry.object_value()) else {
+        return false;
+    };
+    let command = member((&entry, "command")).ok().flatten();
+    let command = command.and_then(|it| it.value()?.as_string_lit()?.decoded_value().ok());
+    command.is_some_and(|command| {
+        Path::new(&command).file_name() == Some(BRIDGE_NAME.as_ref()) && is_only((&entry, &command))
     })
 }
 

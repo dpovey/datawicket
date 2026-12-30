@@ -25,7 +25,8 @@ pub enum ClaudeProfile {
 
 impl ClaudeProfile {
     /// The usual one, and every folder next to it that Claude Code has used, such as
-    /// `~/.claude-work`. The variable can name any other folder, and nothing lists those.
+    /// `~/.claude-work`. The variable can name any other folder, and nothing lists those. Names
+    /// that could mislead in a question, such as with an invisible character, are left out.
     pub fn all(home: &Path) -> Result<Vec<Self>, InstallError> {
         let entries = home.read_dir().map_err(file_error(home))?;
         let entries: Vec<_> = entries
@@ -33,11 +34,12 @@ impl ClaudeProfile {
             .map_err(file_error(home))?;
         let named = entries.iter().filter(|entry| {
             let name = entry.file_name();
-            name.to_string_lossy().starts_with(OTHER_CLAUDE_FOLDERS)
+            let name = name.to_str();
+            name.is_some_and(|name| name.starts_with(OTHER_CLAUDE_FOLDERS) && is_plain(name))
         });
         let used = named
             .map(std::fs::DirEntry::path)
-            .filter(|folder| folder.join(CLAUDE_FILE).is_file());
+            .filter(|folder| may_have(&folder.join(CLAUDE_FILE)));
         let mut all: Vec<_> = used.map(Self::Folder).chain([Self::Usual]).collect();
         all.sort();
         Ok(all)
@@ -48,6 +50,20 @@ impl ClaudeProfile {
             Self::Usual => home.join(CLAUDE_FILE),
             Self::Folder(folder) => folder.join(CLAUDE_FILE),
         }
+    }
+}
+
+fn is_plain(name: &str) -> bool {
+    name.chars()
+        .all(|it| it.is_alphanumeric() || " ._-".contains(it))
+}
+
+/// Also when nobody can tell. Reading the file says why then.
+fn may_have(file: &Path) -> bool {
+    use io::ErrorKind::{NotADirectory, NotFound};
+    match file.metadata() {
+        Ok(found) => found.is_file(),
+        Err(error) => !matches!(error.kind(), NotFound | NotADirectory),
     }
 }
 
@@ -91,9 +107,10 @@ impl T3Code {
 }
 
 fn starts((settings, bridge): (&str, &str)) -> Result<bool, ConfigError> {
-    let Some(settings) = read(settings)?.object_value() else {
+    let Some(settings) = read(settings)?.value() else {
         return Ok(false);
     };
+    let settings = settings.as_object().ok_or(ConfigError::NotUnderstood)?;
     let Some(servers) = member((&settings, SERVERS))? else {
         return Ok(false);
     };

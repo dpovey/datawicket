@@ -103,7 +103,7 @@ fn a_program_that_adds_nothing_did_not_install() {
     }
 }
 
-const OLD: &str = r#"{ "command": "/it's/old", "args": [], "env": {} }"#;
+const OLD: &str = r#"{ "command": "/it's/old/datawicket-mcp", "args": [], "env": {} }"#;
 
 /// Removes and puts back like Claude Code, which writes it with other spaces. What it does to add
 /// one comes on top.
@@ -164,7 +164,8 @@ fn an_old_entry_with_keys_is_not_handed_to_a_program() {
         r#"{ "command": "/old", "env": { "KEY": "secret" } }"#,
         r#"{ "url": "https://example.com", "headers": { "Authorization": "secret" } }"#,
         r#"{ "url": "https://example.com?key=secret" }"#,
-        r#"{ "command": "/old", "args": ["--key", "secret"] }"#,
+        r#"{ "command": "/old/datawicket-mcp", "args": ["--key", "secret"] }"#,
+        r#"{ "command": "/old --key=secret" }"#,
     ] {
         let home = Home::new();
         home.write((CLAUDE, &claudes(old)));

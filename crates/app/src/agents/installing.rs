@@ -97,7 +97,7 @@ impl Found {
     /// macOS cannot tell them apart, so they share what the person allows.
     pub fn has_several_profiles(&self) -> bool {
         let mut programs = self.installers.iter().map(|it| &it.program);
-        programs.any(|program| program.folder().is_some())
+        programs.any(Program::is_other_profile)
     }
 }
 
@@ -192,7 +192,8 @@ impl Setup {
         });
         let mut installers: Vec<_> = found.collect::<Result<_, InstallError>>()?;
         // Without the program its other profiles say nothing more.
-        installers.retain(|it| it.program.folder().is_none() || !matches!(it.step, Step::NotFound));
+        installers
+            .retain(|it| !it.program.is_other_profile() || !matches!(it.step, Step::NotFound));
         let t3_code = T3Code::look((&self.home, &self.bridge));
         Ok(Some(Found {
             installers,
