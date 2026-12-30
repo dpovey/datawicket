@@ -240,7 +240,7 @@ impl Shell {
             elsewhere.focus(window, cx);
             return self
                 .connections
-                .update(cx, |sidebar, cx| sidebar.open(connection, cx));
+                .update(cx, |sidebar, cx| sidebar.open_behind(connection, cx));
         }
         self.go_to_connections(window, cx);
         self.connections

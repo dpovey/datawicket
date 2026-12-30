@@ -21,6 +21,7 @@ mod view;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    mem,
     time::Instant,
 };
 
@@ -78,6 +79,8 @@ pub struct Sidebar {
     just_made: Option<Item>,
     /// Opened as soon as it is in the list.
     just_saved: Option<ConnectionId>,
+    /// The same, while the person is busy elsewhere.
+    saved_behind: BTreeSet<ConnectionId>,
     /// What the person opened last, until they type something else here.
     waits_for: Option<ConnectionId>,
     /// What the tab in front shows, whose row stands out.
@@ -124,6 +127,7 @@ impl Sidebar {
         let known = cx.observe_in(&services.known, window, |sidebar, _, window, cx| {
             sidebar.follow_known(cx);
             sidebar.open_just_saved(cx);
+            sidebar.open_saved_behind(cx);
             sidebar.rename_just_made(window, cx);
         });
         let changes = [
@@ -149,6 +153,7 @@ impl Sidebar {
             renaming: None,
             just_made: None,
             just_saved: None,
+            saved_behind: BTreeSet::new(),
             waits_for: None,
             in_front: None,
             menus: 0,
@@ -200,6 +205,23 @@ impl Sidebar {
         self.filter.clear();
         self.just_saved = Some(id);
         self.open_just_saved(cx);
+    }
+
+    /// Leaves the filter, the folders and the selected row as they are.
+    pub fn open_behind(&mut self, id: ConnectionId, cx: &mut Context<Self>) {
+        self.saved_behind.insert(id);
+        self.open_saved_behind(cx);
+    }
+
+    fn open_saved_behind(&mut self, cx: &mut Context<Self>) {
+        let (listed, unlisted) = mem::take(&mut self.saved_behind)
+            .into_iter()
+            .partition(|id| self.links.contains_key(id));
+        self.saved_behind = unlisted;
+        let listed: BTreeSet<_> = listed;
+        for id in listed {
+            self.open(id, cx);
+        }
     }
 
     pub fn mark(&mut self, in_front: Option<InFront>, cx: &mut Context<Self>) {

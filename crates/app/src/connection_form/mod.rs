@@ -17,14 +17,13 @@ use std::sync::Arc;
 use datawicket_aws::{AwsProfile, ProfileFault};
 use datawicket_core::connection::{Connection, ConnectionId, FolderId, SignInKind};
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, KeyBinding, ScrollHandle, SharedString,
-    Subscription, Window,
+    App, Context, EventEmitter, FocusHandle, KeyBinding, ScrollHandle, SharedString, Subscription,
+    Window,
 };
-use gpui_component::input::InputState;
 
 use self::{
     address::{Spec, Unreadable},
-    boxes::Boxes,
+    boxes::{Boxes, secret},
     choices::{Gap, PasswordBox},
     draft::{Draft, Origin},
     running::{Test, Work},
@@ -159,7 +158,7 @@ impl ConnectionForm {
         opened: ConnectionId,
         (window, cx): (&mut Window, &mut Context<Self>),
     ) {
-        let form = match self.is_changed(cx) {
+        let form = match self.has_other_edits(cx) {
             true => Edits::Unsaved,
             false => Edits::Nothing,
         };
@@ -167,7 +166,7 @@ impl ConnectionForm {
             opens: opened,
             form,
         });
-        self.gap = self.draft.gap(PasswordBox::Empty);
+        self.gap = self.draft.gap(self.password_box(cx));
         self.show_hints(window, cx);
         cx.notify();
     }
@@ -188,11 +187,22 @@ impl ConnectionForm {
     }
 
     fn is_changed(&self, cx: &App) -> bool {
-        let is_typed = |input: &Entity<InputState>| !input.read(cx).value().is_empty();
+        self.has_other_edits(cx) || !self.boxes.password.read(cx).value().is_empty()
+    }
+
+    /// Other than the password.
+    fn has_other_edits(&self, cx: &App) -> bool {
         self.draft.connection() != self.original
             || self.draft.missing_reader().is_some()
-            || is_typed(&self.boxes.url)
-            || is_typed(&self.boxes.password)
+            || !self.boxes.url.read(cx).value().is_empty()
+    }
+
+    fn password_box(&self, cx: &App) -> PasswordBox {
+        match secret(&self.boxes.password, cx) {
+            Some(_) => PasswordBox::Filled,
+            None if self.has_saved_password() => PasswordBox::Saved,
+            None => PasswordBox::Empty,
+        }
     }
 
     fn return_saves(&self) -> bool {

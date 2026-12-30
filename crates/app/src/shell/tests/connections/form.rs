@@ -193,7 +193,7 @@ fn a_password_is_never_printed() {
         .output()
         .unwrap();
     assert!(output.status.success());
-    assert!(holds(&output.stdout, "11 passed"));
+    assert!(holds(&output.stdout, "13 passed"));
     assert!(
         ![output.stdout, output.stderr]
             .iter()
@@ -371,4 +371,27 @@ fn a_form_that_is_saved_late_leaves_the_keyboard_where_it_is(cx: &mut TestAppCon
         (it.open_tabs(), it.typed_password(0)),
         (1, PASSWORD.to_owned())
     );
+}
+
+#[gpui::test]
+fn asking_again_still_takes_the_password(cx: &mut TestAppContext) {
+    let mut it = open_on(World::with_urls(vec![without_password("shop")]), "", cx);
+    it.click_row(0);
+    it.wait_for(Opened::open_tabs, &1);
+    it.cx.simulate_input("half");
+    it.click_and_go_on("");
+    it.cx.simulate_keystrokes("cmd-a");
+    it.enter_password();
+    it.wait_for_rows(&["shop*", "(Empty)"]);
+    assert_eq!((it.open_tabs(), it.used_passwords()), (0, 1));
+}
+
+#[gpui::test]
+fn a_new_connection_opens_although_the_person_went_on(cx: &mut TestAppContext) {
+    let mut it = open_on(World::with_urls(vec![]), "", cx);
+    it.form_from("cmd-n");
+    it.paste(URL);
+    it.cx.simulate_keystrokes("cmd-t cmd-1 cmd-enter cmd-2");
+    it.wait_for(|it| it.statuses(), &vec![Status::Open]);
+    assert_eq!(it.open_tabs(), 1);
 }
