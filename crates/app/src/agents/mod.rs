@@ -131,7 +131,7 @@ fn change_access_or<W>(
 /// For the sidebar.
 pub fn in_short(services: &Services, cx: &App) -> String {
     if services.reachable.is_err() {
-        return "cannot connect".to_owned();
+        return "unavailable".to_owned();
     }
     if services.asking.read(cx).waiting().is_some() {
         return "1 waiting for you".to_owned();

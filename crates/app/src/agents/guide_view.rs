@@ -39,12 +39,14 @@ fn list((found, guide): (&Found, &Guide), cx: &Context<Guide>) -> Div {
 fn intro(guide: &Guide, cx: &Context<Guide>) -> Div {
     let words = match guide.is_quitting {
         true => "DataWicket will quit after setup.",
-        false => "Each agent asks you for access the first time it needs a database.",
+        false => {
+            "Let Claude, Codex, Cursor or T3 Code use your databases. Each one asks you first."
+        }
     };
     let programs = guide.not_connected();
     let several = programs.len() > 1;
-    let all = Button::new("Connect all")
-        .debug_selector(|| "Connect all".to_owned())
+    let all = Button::new("Add all")
+        .debug_selector(|| "Add all".to_owned())
         .on_click(cx.listener(move |guide, _, window, cx| {
             guide.look(programs.clone(), (window, cx));
         }));
@@ -101,12 +103,9 @@ fn program((installer, guide): (&Installer, &Guide), cx: &Context<Guide>) -> Sta
             copy(("Copy", installer.recipe.clone())).into_any_element(),
             connect((program, guide), cx).into_any_element(),
         ],
-        Step::Looking | Step::Installing => vec![muted("Connecting…")],
-        Step::Connected => vec![state(("Connected", cx.tokens().green))],
-        Step::Installed => vec![state((
-            "Connected once you start it again",
-            cx.tokens().green,
-        ))],
+        Step::Looking | Step::Installing => vec![muted("Adding…")],
+        Step::Connected => vec![state(("Added", cx.tokens().green))],
+        Step::Installed => vec![state(("Added. Restart it to finish", cx.tokens().green))],
         Step::NotFound => vec![
             muted("Not found"),
             copy(("Copy", installer.recipe.clone())).into_any_element(),
@@ -132,8 +131,8 @@ fn state((words, color): (&'static str, Hsla)) -> AnyElement {
 
 fn connect((program, guide): (&Program, &Guide), cx: &Context<Guide>) -> Button {
     let (label, program) = (program.label(), program.clone());
-    Button::new("Connect")
-        .debug_selector(move || format!("Connect {label}"))
+    Button::new("Add")
+        .debug_selector(move || format!("Add {label}"))
         .when(!guide.can_look(), |button| button.opacity(0.5))
         .on_click(cx.listener(move |guide, _, window, cx| {
             guide.look(vec![program.clone()], (window, cx));
@@ -154,7 +153,7 @@ fn in_t3_code((request, found): (&Request, T3Code), cx: &Context<Guide>) -> Stat
         ),
         T3Code::Connected => (
             Some("For every agent that you run in it".into()),
-            vec![state(("Connected", cx.tokens().green))],
+            vec![state(("Added", cx.tokens().green))],
         ),
     };
     let shown = Row {
@@ -169,7 +168,7 @@ fn asks((question, read): (&Question, &ScrollHandle), cx: &Context<Guide>) -> Di
     let cancel = Button::new("Cancel")
         .debug_selector(|| "Cancel".to_owned())
         .on_click(cx.listener(|guide, _, window, cx| guide.change_nothing((window, cx))));
-    let agree = Button::new("Connect")
+    let agree = Button::new("Add")
         .kind(ButtonKind::Primary)
         .debug_selector(|| "Make this change".to_owned())
         .on_click(cx.listener(|guide, _, window, cx| guide.install((window, cx))));
@@ -177,7 +176,7 @@ fn asks((question, read): (&Question, &ScrollHandle), cx: &Context<Guide>) -> Di
     let all = all.map(|(program, change)| format!("{}\n{}", program.label(), change.description));
     let all = all.collect::<Vec<_>>().join("\n\n");
     panel(cx)
-        .child("This is all that DataWicket does to connect:")
+        .child("This is all that DataWicket does to add itself:")
         .child(to_read((all, read), cx))
         .child(buttons([cancel, agree]))
 }
@@ -206,7 +205,7 @@ fn failed((installer, reason): (&Installer, Div), cx: &Context<Guide>) -> Div {
     let program = &installer.program;
     panel(cx)
         .child(div().text_color(cx.tokens().red).child(format!(
-            "{} could not be connected. You can still do it by hand with what Copy gives you.",
+            "DataWicket could not be added to {}. You can still do it by hand with what Copy gives you.",
             program.label()
         )))
         .child(reason)
@@ -220,7 +219,7 @@ fn not_put_back((program, words, entry): (&Program, Div, &str), cx: &Context<Gui
     let name = program.label();
     panel(cx)
         .child(div().text_color(cx.tokens().red).child(format!(
-            "Connecting failed, and {name} has lost what its settings said before. This is the \
+            "Adding DataWicket failed, and {name} has lost what its settings said before. This is the \
              only copy, so keep it before you close this."
         )))
         .child(words)
@@ -322,7 +321,7 @@ fn content((guide, room): (&Guide, Pixels), cx: &Context<Guide>) -> Div {
         Agents::NoBridge => {
             return div().child(format!(
                 "{BRIDGE_NAME} is missing next to this copy of DataWicket, so agents cannot \
-                 connect to it. Install DataWicket again."
+                 reach it. Install DataWicket again."
             ));
         }
         Agents::NotFound(error) => {

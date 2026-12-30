@@ -116,7 +116,7 @@ fn asked_about(services: &Services, cx: &TestAppContext) -> Vec<Program> {
 fn nothing_is_written_before_the_person_agrees(cx: &mut TestAppContext) {
     let world = World::with_bridge();
     let (services, cx) = open_guide(&world, cx);
-    click("Connect Cursor", cx);
+    click("Add Cursor", cx);
     asks_about((&services, Cursor), cx);
     // Meant for what was there before.
     click("Make this change", cx);
@@ -166,7 +166,7 @@ fn the_keyboard_installs_and_escape_closes(cx: &mut TestAppContext) {
 fn saying_no_changes_nothing(cx: &mut TestAppContext) {
     let world = World::with_bridge();
     let (services, cx) = open_guide(&world, cx);
-    click("Connect Cursor", cx);
+    click("Add Cursor", cx);
     asks_about((&services, Cursor), cx);
     look_at_it(cx);
     click("Cancel", cx);
@@ -210,7 +210,7 @@ fn one_question_connects_every_agent(cx: &mut TestAppContext) {
     ];
 
     let (services, cx) = open_guide(&world, cx);
-    click("Connect all", cx);
+    click("Add all", cx);
     asks_about((&services, Cursor), cx);
     assert_eq!(asked_about(&services, cx), all);
     look_at_it(cx);
@@ -234,7 +234,7 @@ fn t3_code_that_is_connected_has_nothing_to_press(cx: &mut TestAppContext) {
     let settings = serde_json::json!({ "mcpServers": { "datawicket": server } });
     world.write((".t3/userdata/settings.json", &settings.to_string()));
     let (_services, cx) = open_guide(&world, cx);
-    assert!(cx.debug_bounds("Connect Cursor").is_some());
+    assert!(cx.debug_bounds("Add Cursor").is_some());
     assert!(cx.debug_bounds("Open T3 Code").is_none());
 }
 
@@ -251,7 +251,7 @@ fn t3_code_opens_with_the_request_that_is_shown(cx: &mut TestAppContext) {
         shown.map(|it| it.link).as_deref()
     );
 
-    click("Connect Cursor", cx);
+    click("Add Cursor", cx);
     asks_about((&services, Cursor), cx);
     look_at_it(cx);
     assert!(cx.debug_bounds("Open T3 Code").is_none());
@@ -277,7 +277,7 @@ fn a_program_that_fails_leaves_the_settings_and_says_so(cx: &mut TestAppContext)
     let world = World::with_bridge();
     world.add_program(("codex", "echo no >&2; exit 1"));
     let (services, cx) = open_guide(&world, cx);
-    click("Connect Codex", cx);
+    click("Add Codex", cx);
     asks_about((&services, Codex), cx);
     look_at_it(cx);
     click("Make this change", cx);
@@ -303,7 +303,7 @@ fn an_old_entry_stays_until_the_person_closes_it(cx: &mut TestAppContext) {
     let world = World::with_bridge();
     world.add_careless_claude();
     let (services, cx) = open_guide(&world, cx);
-    click("Connect Claude Code", cx);
+    click("Add Claude Code", cx);
     asks_about((&services, CLAUDE), cx);
     look_at_it(cx);
     click("Make this change", cx);
@@ -350,7 +350,7 @@ fn quitting_waits_for_an_install_and_then_goes_on(cx: &mut TestAppContext) {
         "codex",
         r#"while [ ! -e "$HOME/go on" ]; do sleep 0.01; done"#,
     ));
-    let (services, cx) = install("Connect Codex", (&world, cx));
+    let (services, cx) = install("Add Codex", (&world, cx));
     cx.deactivate_window();
     cx.dispatch_action(Quit);
     assert_eq!(quits(&world), 0);
@@ -371,7 +371,7 @@ fn quitting_waits_for_an_install_and_then_goes_on(cx: &mut TestAppContext) {
 fn quitting_waits_until_the_person_has_an_old_entry(cx: &mut TestAppContext) {
     let world = World::with_bridge();
     world.add_careless_claude();
-    let (services, cx) = install("Connect Claude Code", (&world, cx));
+    let (services, cx) = install("Add Claude Code", (&world, cx));
     wait_until(cx, |cx| has_lost(&services, cx));
     cx.dispatch_action(Quit);
     look_at_it(cx);
@@ -385,7 +385,7 @@ fn quitting_waits_until_the_person_has_an_old_entry(cx: &mut TestAppContext) {
 fn an_old_entry_stays_when_the_bridge_is_gone(cx: &mut TestAppContext) {
     let world = World::with_bridge();
     world.add_careless_claude();
-    let (services, cx) = install("Connect Claude Code", (&world, cx));
+    let (services, cx) = install("Add Claude Code", (&world, cx));
     wait_until(cx, |cx| has_lost(&services, cx));
     fs::remove_file(world.folder.path().join(BRIDGE_NAME)).unwrap();
     show(&services, cx);
@@ -426,7 +426,7 @@ fn a_change_is_shown_whole_or_can_be_read_with_the_arrows(cx: &mut TestAppContex
     world.write((CLAUDE_FILE, &long));
     let (services, cx) = open_guide(&world, cx);
     cx.simulate_resize(size(px(1440.), px(900.)));
-    click("Connect Claude Code", cx);
+    click("Add Claude Code", cx);
     asks_about((&services, CLAUDE), cx);
     assert_eq!(left_to_read(&services, cx).0, px(0.));
 
@@ -452,7 +452,7 @@ fn an_old_entry_comes_back_when_its_window_was_closed(cx: &mut TestAppContext) {
     let first = cx.windows()[0];
     let window = VisualTestContext::from_window(first, cx).into_mut();
     show(&services, window);
-    click("Connect Claude Code", window);
+    click("Add Claude Code", window);
     asks_about((&services, CLAUDE), window);
     look_at_it(window);
     click("Make this change", window);

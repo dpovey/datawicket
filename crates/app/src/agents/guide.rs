@@ -60,7 +60,7 @@ pub fn show(guide: &Entity<Guide>, (window, cx): (&mut Window, &mut App)) {
             .w(px(560.))
             .text_size(px(13.))
             .line_height(px(20.))
-            .title("Connect an agent")
+            .title("Add an agent")
             .close_button(can_go)
             .overlay_closable(can_go)
             // Return is for the button that has the keyboard.

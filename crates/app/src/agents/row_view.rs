@@ -69,7 +69,7 @@ impl AgentsPage {
             Row::Agent(id) | Row::Blocked(id) => self.agent(*id, cx),
             Row::ChangedAgent(id) => self.changed_agent(*id, cx),
             Row::NoAgents => note(
-                "No agent has asked to use your databases yet. A connected agent asks the first \
+                "No agent has asked to use your databases yet. One that you add asks the first \
                  time that it needs one, and is here once you allow it.",
                 cx,
             ),

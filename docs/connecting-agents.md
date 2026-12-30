@@ -6,11 +6,11 @@ The agent's configuration holds only the path of that program: no password, toke
 
 ## Add DataWicket to an agent
 
-In the app, open **Agents** at the bottom of the sidebar and press **Connect an agent**. It lists the agents on this Mac and whether each one is connected, which means that it knows how to start DataWicket. It has no access to your databases before you [allow it](#the-first-time). **Connect** shows the change and makes it after you confirm. **Connect all** does that for every agent that is not connected yet, with one question. **Copy** gives you the command or text to do it yourself.
+In the app, open **Agents** at the bottom of the sidebar and press **Add an agent**. It lists the agents on this Mac and whether each one is added, which means that it knows how to start DataWicket. It has no access to your databases before you [allow it](#the-first-time). **Add** shows the change and makes it after you confirm. **Add all** does that for every agent that is not added yet, with one question. **Copy** gives you the command or text to do it yourself.
 
 DataWicket finds them by looking at files each time you open the list. It runs nothing and writes nothing for that:
 
-| Agent | Found when | Connected when |
+| Agent | Found when | Added when |
 |---|---|---|
 | Claude Code, Codex | `claude` or `codex` is in your `PATH`, `/opt/homebrew/bin`, `/usr/local/bin` or `~/.local/bin` | Its settings start this copy of `datawicket-mcp` |
 | Another Claude Code profile | A folder in your home folder has a name that begins with `.claude-` and holds a `.claude.json` | The settings in that folder do |
@@ -44,7 +44,7 @@ T3 Code has no command to add a server, so it is only in the app. **Open T3 Code
 - `<path>` is where `datawicket-mcp` really is, also when you started it through a link.
 - If the entry is there already, nothing changes. If there is another one called `datawicket`, you see the old one before it is replaced.
 - In a terminal, `claude` and `codex` must be in your `PATH`.
-- In a terminal, `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are ignored: the entry always goes into the file in your home folder. If you use either variable, run the command from the table yourself, or connect the Claude Code profile in the app.
+- In a terminal, `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are ignored: the entry always goes into the file in your home folder. If you use either variable, run the command from the table yourself, or add the Claude Code profile in the app.
 
 Any other agent works too, if it can start an MCP server as a command: give it the path and no arguments.
 
@@ -155,7 +155,7 @@ What else can happen:
 | You see | Why, and what to do |
 |---|---|
 | The server fails or closes at once, without a message | The app could not tell who is asking, and hung up. Common reasons: the agent's own signature is missing or broken, it is a script given as text (`python -c`, `node -e`), it was started by a macOS tool such as `xargs`, or it uses another copy of `datawicket-mcp` than the one in the app. A blocked agent sees the same |
-| "Agents cannot connect" on the Agents page | The page gives the reason, such as another copy of the app that is still open |
+| "Agents cannot reach DataWicket" on the Agents page | The page gives the reason, such as another copy of the app that is still open |
 | An agent you allowed is asked about again | It was not used for a while, or it is unverified and was updated |
 | "This access was changed outside DataWicket" | The saved access does not match its seal, so it does not count. Remove the agent and allow it again. [Why](security.md#on-disk) |
 | The agent says that you did not allow it, but you see no question | You chose **Not now** or did not answer a short while ago. Look for **Answer** on the Agents page, or let the agent try again after ten minutes |
