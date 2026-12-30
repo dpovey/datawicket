@@ -14,8 +14,8 @@ use std::{
 
 use datawicket_core::text::escape_controls;
 
-pub use self::discovery::{ClaudeProfile, T3Code, has_cursor};
-use self::{command::Commands, cursor::Edit};
+pub use self::discovery::{ClaudeProfile, T3Code};
+use self::{command::Commands, cursor::Edit, program::Program};
 
 const SERVER_NAME: &str = "datawicket";
 
@@ -76,6 +76,8 @@ pub enum InstallError {
     /// What it printed.
     #[error("the agent's own command failed: {0}")]
     Refused(String),
+    #[error("the agent's own command ended well, but {} does not start DataWicket", .0.display())]
+    NotAdded(PathBuf),
     #[error("{} could not be read or written: {error}", path.display())]
     File { path: PathBuf, error: io::Error },
     #[error("{} is not a config file that DataWicket understands", .0.display())]
@@ -96,6 +98,17 @@ pub enum InstallError {
 }
 
 impl Install {
+    /// Fails with [`InstallError::NotFound`] when the agent program is not on this Mac. Settings
+    /// that have our entry can outlast it.
+    pub fn find_agent(&self) -> Result<(), InstallError> {
+        match &self.agent {
+            AgentProgram::Claude { program, .. } | AgentProgram::Codex { program } => {
+                Program::find((program, self)).map(drop)
+            }
+            AgentProgram::Cursor => discovery::find_cursor(&self.home),
+        }
+    }
+
     /// What has to change. Only looks.
     pub fn plan(&self) -> Result<Plan, InstallError> {
         match &self.agent {

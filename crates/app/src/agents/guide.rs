@@ -95,12 +95,12 @@ impl Guide {
         cx: &Context<Self>,
     ) -> Self {
         Self {
+            t3_code: t3_code::request(&setup.bridge),
             setup,
             bridge: bridge.clone(),
             changes: changes.clone(),
             agents: Agents::NoBridge,
             question: None,
-            t3_code: None,
             scrolled: ScrollHandle::new(),
             read: ScrollHandle::new(),
             shown: None,
@@ -132,19 +132,14 @@ impl Guide {
         if self.has(Step::has_to_stay) {
             return;
         }
-        let bridge = &self.setup.bridge;
-        self.t3_code = t3_code::request(bridge).filter(|_| bridge.is_file());
-        if self.t3_code.is_none() {
-            self.agents = Agents::NoBridge;
-            return;
-        }
         self.agents = Agents::Looking;
         let setup = self.setup.clone();
         let looking = async move { spawn_blocking(move || setup.discover()).await };
-        let looking: Working<Found> = self.bridge.run(looking);
+        let looking: Working<Option<Found>> = self.bridge.run(looking);
         self._discovering = cx.spawn(async move |guide, cx| {
             let agents = match looking.await.flatten() {
-                Ok(Ok(found)) => Agents::Found(found),
+                Ok(Ok(Some(found))) => Agents::Found(found),
+                Ok(Ok(None)) => Agents::NoBridge,
                 Ok(Err(error)) => Agents::NotFound(error.to_string()),
                 Err(panic) => Agents::NotFound(panic.to_string()),
             };
@@ -190,22 +185,23 @@ impl Guide {
         }
         // The question takes the place of the button.
         self.focus.focus(window, cx);
-        if !self.setup.bridge.is_file() {
-            self.start_again(cx);
-            return cx.notify();
-        }
         for program in &programs {
             self.go_to((program, Step::Looking), cx);
         }
         let setup = self.setup.clone();
         let asked = programs.clone();
         let looking = async move { spawn_blocking(move || setup.plans(programs)).await };
-        let looking: AbortOnDropHandle<Result<Vec<Planned>, JoinError>> = self.bridge.run(looking);
+        let looking: AbortOnDropHandle<Result<Option<Vec<Planned>>, JoinError>> =
+            self.bridge.run(looking);
         cx.spawn(async move |guide, cx| {
             let found = looking.await.flatten();
             let now = cx.background_executor().now();
             let shown = guide.update(cx, |guide, cx| match found {
-                Ok(plans) => guide.ask((plans, now), cx),
+                Ok(Some(plans)) => guide.ask((plans, now), cx),
+                Ok(None) => {
+                    guide.agents = Agents::NoBridge;
+                    cx.notify();
+                }
                 Err(panic) => guide.fail((&asked, &panic), cx),
             });
             // The app may be quitting.
@@ -233,10 +229,7 @@ impl Guide {
             };
             self.go_to((&program, next), cx);
         }
-        self.question = (!changes.is_empty()).then(|| Question {
-            changes,
-            guard: Guard::new(now),
-        });
+        self.question = (!changes.is_empty()).then(|| Question::new((changes, Guard::new(now))));
         self.read_from_the_top();
     }
 
@@ -252,32 +245,43 @@ impl Guide {
         // The button is gone.
         self.focus.focus(window, cx);
         self.read_from_the_top();
-        for (program, change) in question.changes {
-            self.apply((program, change), cx);
+        for (program, _) in &question.changes {
+            self.go_to((program, Step::Installing), cx);
         }
-    }
-
-    fn apply(&mut self, (program, change): (Program, Box<Change>), cx: &mut Context<Self>) {
-        self.go_to((&program, Step::Installing), cx);
-        let installing = async { spawn_blocking(|| change.apply()).await };
-        let installing: Working<()> = self.bridge.run(self.changes.track(installing));
         // Also when nobody looks at it any more.
         let guide = cx.entity();
         cx.spawn(async move |_, cx| {
-            let next = match installing.await.flatten() {
-                Ok(Ok(())) => Step::Installed,
-                Ok(Err(error)) => error.into(),
-                Err(panic) => Step::Failed(panic.to_string()),
-            };
-            guide.update(cx, |guide, cx| {
-                // The person has to see what failed.
-                guide.is_quitting &= matches!(next, Step::Installed | Step::NotPutBack { .. });
-                guide.go_to((&program, next), cx);
-                guide.go_on_quitting(cx);
-            });
-            bring_back(&guide, cx);
+            // In the order of the list, so that one that fails later never takes the place of what
+            // the person is reading.
+            for (program, change) in question.changes {
+                let installing = guide.update(cx, |guide, _| guide.apply(change));
+                let ended = installing.await.flatten();
+                guide.update(cx, |guide, cx| guide.applied((&program, ended), cx));
+                bring_back(&guide, cx);
+            }
         })
         .detach();
+    }
+
+    fn apply(&self, change: Box<Change>) -> Working<()> {
+        let installing = async { spawn_blocking(|| change.apply()).await };
+        self.bridge.run(self.changes.track(installing))
+    }
+
+    fn applied(
+        &mut self,
+        (program, ended): (&Program, Result<Result<(), InstallError>, JoinError>),
+        cx: &mut Context<Self>,
+    ) {
+        let next = match ended {
+            Ok(Ok(())) => Step::Installed,
+            Ok(Err(error)) => error.into(),
+            Err(panic) => Step::Failed(panic.to_string()),
+        };
+        // The person has to see what failed.
+        self.is_quitting &= matches!(next, Step::Installed | Step::NotPutBack { .. });
+        self.go_to((program, next), cx);
+        self.go_on_quitting(cx);
     }
 
     pub(super) fn read_on(&self, by: Pixels, cx: &mut Context<Self>) {

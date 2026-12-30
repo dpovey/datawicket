@@ -3,9 +3,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use datawicket_core::text::escape_controls;
-use datawicket_mcp::{
-    AgentProgram, Change, ClaudeProfile, Install, InstallError, Plan, T3Code, has_cursor,
-};
+use datawicket_mcp::{AgentProgram, Change, ClaudeProfile, Install, InstallError, Plan, T3Code};
 use gpui::{App, SharedString};
 
 use super::{
@@ -40,6 +38,8 @@ pub enum Step {
     /// Just now, so a copy of the program that is running does not know yet.
     Installed,
     NotFound,
+    /// Its settings could not be read, so nobody knows whether it is added.
+    Unclear(SharedString),
     Failed(String),
     NotPutBack {
         words: String,
@@ -52,9 +52,12 @@ impl Step {
     pub fn has_to_stay(&self) -> bool {
         match self {
             Self::Looking | Self::Installing | Self::NotPutBack { .. } => true,
-            Self::Ready | Self::Connected | Self::Installed | Self::NotFound | Self::Failed(_) => {
-                false
-            }
+            Self::Ready
+            | Self::Connected
+            | Self::Installed
+            | Self::NotFound
+            | Self::Unclear(_)
+            | Self::Failed(_) => false,
         }
     }
 
@@ -67,7 +70,8 @@ impl Step {
             | Self::Installing
             | Self::Connected
             | Self::Installed
-            | Self::NotFound => false,
+            | Self::NotFound
+            | Self::Unclear(_) => false,
         }
     }
 }
@@ -75,6 +79,8 @@ impl Step {
 /// Everything that one press of a button would change.
 pub struct Question {
     pub changes: Vec<(Program, Box<Change>)>,
+    /// All of them, for the person to read.
+    pub text: SharedString,
     pub guard: Guard,
 }
 
@@ -83,13 +89,39 @@ pub type Planned = (Program, Result<Plan, InstallError>);
 /// The agent programs on this Mac.
 pub struct Found {
     pub installers: Vec<Installer>,
-    pub t3_code: T3Code,
+    /// Or why its settings could not be read.
+    pub t3_code: Result<T3Code, SharedString>,
+}
+
+impl Found {
+    /// macOS cannot tell them apart, so they share what the person allows.
+    pub fn has_several_profiles(&self) -> bool {
+        let mut programs = self.installers.iter().map(|it| &it.program);
+        programs.any(|program| program.folder().is_some())
+    }
+}
+
+impl Question {
+    pub fn new((changes, guard): (Vec<(Program, Box<Change>)>, Guard)) -> Self {
+        let all = changes.iter();
+        let all = all.map(|(program, it)| format!("{}\n{}", program.label(), it.description));
+        let text = all.collect::<Vec<_>>().join("\n\n").into();
+        Self {
+            changes,
+            text,
+            guard,
+        }
+    }
+}
+
+fn in_words(error: &InstallError) -> String {
+    // It can hold what another program printed.
+    escape_controls(&error.to_string()).into_owned()
 }
 
 impl From<InstallError> for Step {
     fn from(error: InstallError) -> Self {
-        // It can hold what another program printed.
-        let words = escape_controls(&error.to_string()).into_owned();
+        let words = in_words(&error);
         match error {
             InstallError::NotFound(_) => Self::NotFound,
             InstallError::NotPutBack { entry, .. } => Self::NotPutBack {
@@ -100,6 +132,7 @@ impl From<InstallError> for Step {
             InstallError::NotStarted { .. }
             | InstallError::TookTooLong(_)
             | InstallError::Refused(_)
+            | InstallError::NotAdded(_)
             | InstallError::File { .. }
             | InstallError::NotUnderstood(_)
             | InstallError::Twice { .. }
@@ -127,17 +160,23 @@ impl Setup {
         }
     }
 
-    /// Blocks while it looks at files.
-    pub fn plans(&self, programs: Vec<Program>) -> Vec<Planned> {
+    /// Blocks while it looks at files. `None` without `datawicket-mcp`.
+    pub fn plans(&self, programs: Vec<Program>) -> Option<Vec<Planned>> {
+        if !self.bridge.is_file() {
+            return None;
+        }
         let plans = programs.into_iter().map(|program| {
             let plan = self.install(&program).plan();
             (program, plan)
         });
-        plans.collect()
+        Some(plans.collect())
     }
 
-    /// Blocks while it looks at files.
-    pub fn discover(&self) -> Result<Found, InstallError> {
+    /// Blocks while it looks at files. `None` without `datawicket-mcp`.
+    pub fn discover(&self) -> Result<Option<Found>, InstallError> {
+        if !self.bridge.is_file() {
+            return Ok(None);
+        }
         let profiles = ClaudeProfile::all(&self.home)?;
         let programs = profiles
             .into_iter()
@@ -154,23 +193,20 @@ impl Setup {
         let mut installers: Vec<_> = found.collect::<Result<_, InstallError>>()?;
         // Without the program its other profiles say nothing more.
         installers.retain(|it| it.program.folder().is_none() || !matches!(it.step, Step::NotFound));
-        Ok(Found {
+        let t3_code = T3Code::look((&self.home, &self.bridge));
+        Ok(Some(Found {
             installers,
-            // Not understood is as good as not connected: the person sees what T3 Code says when
-            // they open it.
-            t3_code: T3Code::look((&self.home, &self.bridge)).unwrap_or(T3Code::Found),
-        })
+            t3_code: t3_code.map_err(|error| sentence(&in_words(&error)).into()),
+        }))
     }
 
     fn first_step(&self, program: &Program) -> Step {
-        if *program == Program::Cursor && !has_cursor(&self.home) {
-            return Step::NotFound;
-        }
-        match self.install(program).plan() {
+        let install = self.install(program);
+        match install.find_agent().and_then(|()| install.plan()) {
             Ok(Plan::AlreadyInstalled) => Step::Connected,
+            Ok(Plan::Change(_)) => Step::Ready,
             Err(InstallError::NotFound(_)) => Step::NotFound,
-            // Connect looks again, and then says what is wrong.
-            Ok(Plan::Change(_)) | Err(_) => Step::Ready,
+            Err(error) => Step::Unclear(sentence(&in_words(&error)).into()),
         }
     }
 }

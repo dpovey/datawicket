@@ -265,7 +265,7 @@ impl AgentPanel {
             })
             .when(agent.blocked, |panel| {
                 panel.child(section("Blocked", cx).child(small(
-                    "It is disconnected. After you unblock it, start it again, and DataWicket \
+                    "It has no access. After you unblock it, start it again, and DataWicket \
                      asks you whether to let it in. It does not ask soon after a block.",
                 )))
             })

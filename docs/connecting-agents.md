@@ -6,9 +6,11 @@ The agent's configuration holds only the path of that program: no password, toke
 
 ## Add DataWicket to an agent
 
-In the app, open **Agents** at the bottom of the sidebar and press **Add an agent**. It lists the agents on this Mac and whether each one is added, which means that it knows how to start DataWicket. It has no access to your databases before you [allow it](#the-first-time). **Add** shows the change and makes it after you confirm. **Add all** does that for every agent that is not added yet, with one question. **Copy** gives you the command or text to do it yourself.
+In the app, open **Agents** at the bottom of the sidebar and press **Add an agent**. It lists the agents on this Mac and whether each one is added, which means that it knows how to start DataWicket. It has no access to your databases before you [allow it](#the-first-time). **Add** shows the change and makes it after you confirm. **Add all** does that with one question for all of them, except T3 Code. **Copy** gives you the command or text to do it yourself.
 
 DataWicket finds them by looking at files each time you open the list. It runs nothing and writes nothing for that:
+
+If the settings of an agent cannot be read, the list says so and why, and **Add all** leaves that agent out.
 
 | Agent | Found when | Added when |
 |---|---|---|
@@ -17,7 +19,9 @@ DataWicket finds them by looking at files each time you open the list. It runs n
 | Cursor | `~/.cursor` is there | `~/.cursor/mcp.json` does |
 | T3 Code | `~/.t3` is there | `~/.t3/userdata/settings.json` does, for all projects |
 
-A Claude Code profile in any other folder is not found. **Copy** next to Claude Code gives you the command. Put `env CLAUDE_CONFIG_DIR=<folder>` in front of it.
+A Claude Code profile in any other folder is not found. For one, run the command from the table below with `env CLAUDE_CONFIG_DIR=<folder>` in front of it.
+
+All Claude Code profiles run the same program, so to DataWicket they are one agent. Once you allow one, the others have the same access and you are not asked again.
 
 Or do it in a terminal:
 

@@ -26,6 +26,10 @@ fn as_claude_writes(path: &str) -> String {
     ))
 }
 
+/// What each of them does to add an entry.
+pub const CLAUDE_WRITES: &str = r#"[ "$2" != add ] || printf '{"mcpServers":{"datawicket":{"type":"stdio","command":"%s","args":[],"env":{}}}}' "$7" > "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json""#;
+const CODEX_WRITES: &str = r#"mkdir -p "$HOME/.codex"; printf '[mcp_servers.datawicket]\ncommand = "%s"\n' "$5" > "$HOME/.codex/config.toml""#;
+
 const ADDS: &str = "mcp add --scope user datawicket --";
 const REMOVES: &str = "mcp remove --scope user datawicket";
 
@@ -48,7 +52,7 @@ fn claude_adds_it_itself() {
         if let Some(config) = &config {
             home.write((CLAUDE, config));
         }
-        let program = home.program("");
+        let program = home.program(CLAUDE_WRITES);
         let claude = usual_claude(program);
         // Looking does not run anything.
         home.plan(claude.clone()).unwrap();
@@ -69,7 +73,9 @@ fn another_profile_gets_the_entry_in_its_own_folder() {
     let file = ".claude-my work/.claude.json";
     home.write((file, "{}"));
     let folder = home.path(".claude-my work");
-    let program = home.program(r#"echo "$CLAUDE_CONFIG_DIR" >> "$HOME/calls""#);
+    let program = home.program(&format!(
+        r#"echo "$CLAUDE_CONFIG_DIR" >> "$HOME/calls"; {CLAUDE_WRITES}"#
+    ));
     let claude = AgentProgram::Claude {
         program,
         profile: ClaudeProfile::Folder(folder.clone()),
@@ -81,11 +87,23 @@ fn another_profile_gets_the_entry_in_its_own_folder() {
 
     home.installs(claude.clone()).unwrap();
     assert_eq!(home.read("calls"), format!("{ADDS} {BRIDGE}\n{folder}\n"));
-    home.write((file, &as_claude_writes(BRIDGE)));
     assert!(home.has_nothing_to_do(claude));
 }
 
-const OLD: &str = r#"{ "command": "/old", "args": ["-x", "a'b"], "env": {} }"#;
+#[test]
+fn a_program_that_adds_nothing_did_not_install() {
+    let home = Home::new();
+    let program = home.program("");
+    for agent in [
+        usual_claude(program.clone()),
+        AgentProgram::Codex { program },
+    ] {
+        let refused = home.installs(agent);
+        assert!(matches!(refused, Err(InstallError::NotAdded(_))));
+    }
+}
+
+const OLD: &str = r#"{ "command": "/it's/old", "args": [], "env": {} }"#;
 
 /// Removes and puts back like Claude Code, which writes it with other spaces. What it does to add
 /// one comes on top.
@@ -145,6 +163,8 @@ fn an_old_entry_with_keys_is_not_handed_to_a_program() {
     for old in [
         r#"{ "command": "/old", "env": { "KEY": "secret" } }"#,
         r#"{ "url": "https://example.com", "headers": { "Authorization": "secret" } }"#,
+        r#"{ "url": "https://example.com?key=secret" }"#,
+        r#"{ "command": "/old", "args": ["--key", "secret"] }"#,
     ] {
         let home = Home::new();
         home.write((CLAUDE, &claudes(old)));
@@ -192,13 +212,14 @@ fn codex_adds_it_itself() {
         if let Some(config) = &config {
             home.write((CODEX, config));
         }
-        let program = home.program("");
+        let program = home.program(CODEX_WRITES);
         let codex = AgentProgram::Codex { program };
         let shown = home.shown(codex.clone());
         assert!(
             dropped.iter().all(|dropped| shown.contains(dropped)),
             "{shown}"
         );
+        assert!(shown.contains(home.path(CODEX).to_str().unwrap()));
         assert!(!home.path("calls").exists());
         home.installs(codex).unwrap();
         let added = format!("mcp add datawicket -- {BRIDGE}\n");
@@ -251,7 +272,7 @@ fn a_program_finds_what_is_installed_next_to_it() {
     let home = Home::new();
     let program = home.program("");
     fs::copy(&program, home.path("node")).unwrap();
-    let program = home.program("node next");
+    let program = home.program(&format!("node next; {CLAUDE_WRITES}"));
     home.installs(usual_claude(program)).unwrap();
     assert_eq!(home.read("calls").lines().last(), Some("next"));
 }

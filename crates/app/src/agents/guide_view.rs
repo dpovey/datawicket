@@ -31,21 +31,24 @@ fn list((found, guide): (&Found, &Guide), cx: &Context<Guide>) -> Div {
     div()
         .flex()
         .flex_col()
-        .child(intro(guide, cx))
+        .child(intro((found, guide), cx))
         .children(rows)
-        .children(request.map(|request| in_t3_code((request, found.t3_code), cx)))
+        .children(request.map(|request| in_t3_code((request, &found.t3_code), cx)))
 }
 
-fn intro(guide: &Guide, cx: &Context<Guide>) -> Div {
-    let words = match guide.is_quitting {
-        true => "DataWicket will quit after setup.",
-        false => {
-            "Let Claude, Codex, Cursor or T3 Code use your databases. Each one asks you first."
+fn intro((found, guide): (&Found, &Guide), cx: &Context<Guide>) -> Div {
+    let words = match (guide.is_quitting, found.has_several_profiles()) {
+        (true, _) => "DataWicket will quit after setup.",
+        (false, true) => {
+            "DataWicket asks you before an agent first uses your databases. All folders of Claude \
+             Code count as one agent."
         }
+        (false, false) => "DataWicket asks you before an agent first uses your databases.",
     };
     let programs = guide.not_connected();
     let several = programs.len() > 1;
     let all = Button::new("Add all")
+        .scrolls()
         .debug_selector(|| "Add all".to_owned())
         .on_click(cx.listener(move |guide, _, window, cx| {
             guide.look(programs.clone(), (window, cx));
@@ -100,7 +103,9 @@ fn program((installer, guide): (&Installer, &Guide), cx: &Context<Guide>) -> Sta
     let muted = |words| state((words, cx.tokens().muted));
     let end = match &installer.step {
         Step::Ready => vec![
-            copy(("Copy", installer.recipe.clone())).into_any_element(),
+            copy(("Copy", installer.recipe.clone()))
+                .scrolls()
+                .into_any_element(),
             connect((program, guide), cx).into_any_element(),
         ],
         Step::Looking | Step::Installing => vec![muted("Adding…")],
@@ -108,14 +113,26 @@ fn program((installer, guide): (&Installer, &Guide), cx: &Context<Guide>) -> Sta
         Step::Installed => vec![state(("Added. Restart it to finish", cx.tokens().green))],
         Step::NotFound => vec![
             muted("Not found"),
-            copy(("Copy", installer.recipe.clone())).into_any_element(),
+            copy(("Copy", installer.recipe.clone()))
+                .scrolls()
+                .into_any_element(),
+        ],
+        Step::Unclear(_) => vec![
+            state(("Settings not read", cx.tokens().red)),
+            copy(("Copy", installer.recipe.clone()))
+                .scrolls()
+                .into_any_element(),
         ],
         // These have the place of the list.
         Step::Failed(_) | Step::NotPutBack { .. } => vec![],
     };
     let shown = Row {
         logo: program.logo(),
-        hint: program.folder(),
+        hint: if let Step::Unclear(reason) = &installer.step {
+            Some(reason.clone())
+        } else {
+            program.folder()
+        },
         end,
     };
     row((program.label(), shown), cx)
@@ -132,6 +149,7 @@ fn state((words, color): (&'static str, Hsla)) -> AnyElement {
 fn connect((program, guide): (&Program, &Guide), cx: &Context<Guide>) -> Button {
     let (label, program) = (program.label(), program.clone());
     Button::new("Add")
+        .scrolls()
         .debug_selector(move || format!("Add {label}"))
         .when(!guide.can_look(), |button| button.opacity(0.5))
         .on_click(cx.listener(move |guide, _, window, cx| {
@@ -139,21 +157,31 @@ fn connect((program, guide): (&Program, &Guide), cx: &Context<Guide>) -> Button 
         }))
 }
 
-fn in_t3_code((request, found): (&Request, T3Code), cx: &Context<Guide>) -> Stateful<Div> {
+fn in_t3_code(
+    (request, found): (&Request, &Result<T3Code, SharedString>),
+    cx: &Context<Guide>,
+) -> Stateful<Div> {
     let link = request.link.clone();
-    let copy = copy(("Copy", request.text.clone())).into_any_element();
+    let copy = copy(("Copy", request.text.clone()))
+        .scrolls()
+        .into_any_element();
     let open = Button::new("Open T3 Code")
+        .scrolls()
         .debug_selector(|| "Open T3 Code".to_owned())
         .on_click(move |_, _, cx| cx.open_url(&link));
     let (hint, end) = match found {
-        T3Code::NotFound => (None, vec![state(("Not found", cx.tokens().muted)), copy]),
-        T3Code::Found => (
+        Ok(T3Code::NotFound) => (None, vec![state(("Not found", cx.tokens().muted)), copy]),
+        Ok(T3Code::Found) => (
             Some("Send the request that opens there".into()),
             vec![copy, open.into_any_element()],
         ),
-        T3Code::Connected => (
+        Ok(T3Code::Connected) => (
             Some("For every agent that you run in it".into()),
             vec![state(("Added", cx.tokens().green))],
+        ),
+        Err(reason) => (
+            Some(reason.clone()),
+            vec![state(("Settings not read", cx.tokens().red)), copy],
         ),
     };
     let shown = Row {
@@ -172,12 +200,9 @@ fn asks((question, read): (&Question, &ScrollHandle), cx: &Context<Guide>) -> Di
         .kind(ButtonKind::Primary)
         .debug_selector(|| "Make this change".to_owned())
         .on_click(cx.listener(|guide, _, window, cx| guide.install((window, cx))));
-    let all = question.changes.iter();
-    let all = all.map(|(program, change)| format!("{}\n{}", program.label(), change.description));
-    let all = all.collect::<Vec<_>>().join("\n\n");
     panel(cx)
         .child("This is all that DataWicket does to add itself:")
-        .child(to_read((all, read), cx))
+        .child(to_read((question.text.clone(), read), cx))
         .child(buttons([cancel, agree]))
 }
 
@@ -185,11 +210,11 @@ fn text_of((installer, read): (&Installer, &ScrollHandle), cx: &Context<Guide>) 
     let program = &installer.program;
     match &installer.step {
         Step::Failed(reason) => {
-            let reason = to_read((reason.clone(), read), cx);
+            let reason = to_read((reason.clone().into(), read), cx);
             Some(failed((installer, reason), cx))
         }
         Step::NotPutBack { words, entry } => {
-            let words = to_read((words.clone(), read), cx);
+            let words = to_read((words.clone().into(), read), cx);
             Some(not_put_back((program, words, entry), cx))
         }
         Step::Ready
@@ -197,7 +222,8 @@ fn text_of((installer, read): (&Installer, &ScrollHandle), cx: &Context<Guide>) 
         | Step::Installing
         | Step::Connected
         | Step::Installed
-        | Step::NotFound => None,
+        | Step::NotFound
+        | Step::Unclear(_) => None,
     }
 }
 
@@ -265,8 +291,8 @@ fn copy((label, text): (&'static str, SharedString)) -> Button {
 }
 
 /// Gives way when the window has no room for all of it, and says so with a scrollbar.
-fn to_read((text, read): (String, &ScrollHandle), cx: &Context<Guide>) -> Div {
-    let text = code_box(text.into(), cx)
+fn to_read((text, read): (SharedString, &ScrollHandle), cx: &Context<Guide>) -> Div {
+    let text = code_box(text, cx)
         .id("to read")
         // Room for the bar.
         .pr(px(18.))

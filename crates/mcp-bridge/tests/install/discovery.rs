@@ -1,6 +1,6 @@
 use std::{fs, path::Path};
 
-use datawicket_mcp::{ClaudeProfile, InstallError, T3Code, has_cursor};
+use datawicket_mcp::{AgentProgram, ClaudeProfile, InstallError, Plan, T3Code};
 
 use super::home::{BRIDGE, Home};
 
@@ -36,9 +36,29 @@ fn claude_has_every_folder_that_it_has_used() {
 #[test]
 fn cursor_is_there_once_it_has_a_folder() {
     let home = Home::new();
-    assert!(!has_cursor(&home.path("")));
+    let cursor = home.install(AgentProgram::Cursor);
+    assert!(matches!(
+        cursor.find_agent(),
+        Err(InstallError::NotFound(_))
+    ));
     fs::create_dir(home.path(".cursor")).unwrap();
-    assert!(has_cursor(&home.path("")));
+    cursor.find_agent().unwrap();
+}
+
+#[test]
+fn a_program_that_is_gone_is_not_found_though_its_settings_have_the_entry() {
+    let home = Home::new();
+    let entry = format!(r#"{{ "mcpServers": {{ "datawicket": {{ "command": "{BRIDGE}" }} }} }}"#);
+    home.write((".claude.json", &entry));
+    let claude = home.install(AgentProgram::Claude {
+        program: "claude-that-is-nowhere".into(),
+        profile: ClaudeProfile::Usual,
+    });
+    assert!(matches!(claude.plan(), Ok(Plan::AlreadyInstalled)));
+    assert!(matches!(
+        claude.find_agent(),
+        Err(InstallError::NotFound(_))
+    ));
 }
 
 fn t3_code(home: &Home) -> Result<T3Code, InstallError> {

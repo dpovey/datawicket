@@ -69,8 +69,8 @@ impl AgentsPage {
             Row::Agent(id) | Row::Blocked(id) => self.agent(*id, cx),
             Row::ChangedAgent(id) => self.changed_agent(*id, cx),
             Row::NoAgents => note(
-                "No agent has asked to use your databases yet. One that you add asks the first \
-                 time that it needs one, and is here once you allow it.",
+                "No agent is allowed to use your databases yet. One that you add asks the first \
+                 time that it needs one.",
                 cx,
             ),
             Row::BlockedHead { agents, fold } => blocked_head((*agents, *fold), cx),
@@ -410,7 +410,7 @@ fn blocked_head((agents, fold): (usize, Fold), cx: &App) -> Div {
                 .pl(px(12.))
                 .text_size(px(12.))
                 .text_color(tokens.dim)
-                .child("They are disconnected. One that you unblock has to connect and ask again."),
+                .child("They have no access. One that you unblock has to ask again."),
         ),
     };
     columns(px(32.))

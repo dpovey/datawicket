@@ -223,10 +223,7 @@ fn quitting_asks_about_a_change_and_then_waits_for_an_install(cx: &mut TestAppCo
     let world = shop();
     world.write((BRIDGE_NAME, ""));
     // Until the test lets it.
-    world.add_program((
-        "codex",
-        r#"while [ ! -e "$HOME/go on" ]; do sleep 0.01; done"#,
-    ));
+    world.add_codex(r#"while [ ! -e "$HOME/go on" ]; do sleep 0.01; done"#);
     let quits = Arc::clone(&world.quits);
     let go_on = world.folder.path().join("go on");
     let mut it = open_shop_in_the_app(world, cx);

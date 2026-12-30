@@ -51,8 +51,12 @@ impl ClaudeProfile {
     }
 }
 
-pub fn has_cursor(home: &Path) -> bool {
-    home.join(".cursor").is_dir()
+pub(crate) fn find_cursor(home: &Path) -> Result<(), InstallError> {
+    let folder = home.join(".cursor");
+    match folder.is_dir() {
+        true => Ok(()),
+        false => Err(InstallError::NotFound(folder)),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

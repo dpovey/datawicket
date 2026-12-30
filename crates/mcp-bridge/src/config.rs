@@ -99,16 +99,14 @@ pub(crate) fn means_the_same((one, other): (&str, &str)) -> bool {
     value(one).is_some_and(|one| Some(one) == value(other))
 }
 
-/// Whether it gives its server something that can be a secret.
+/// Whether it gives its server something that can be a secret, also in an argument or a URL.
 pub(crate) fn can_hold_keys(entry: &str) -> bool {
     let entry = read(entry).ok().and_then(|entry| entry.object_value());
     entry.is_none_or(|entry| {
         entry.properties().iter().any(|member| {
             let name = member.decoded_name();
-            let is_empty = member
-                .object_value()
-                .is_some_and(|it| it.properties().is_empty());
-            matches!(name.as_deref(), Some("env" | "headers")) && !is_empty
+            let is_empty = member.value().is_some_and(|it| is_empty(&it));
+            !matches!(name.as_deref(), Some("command" | "type")) && !is_empty
         })
     })
 }
@@ -124,10 +122,7 @@ pub(crate) fn is_only((entry, bridge): (&CstObject, &str)) -> bool {
             Some("type") => is_text((&value, "stdio")),
             Some("args") => is_empty_list(&value),
             // A list in T3 Code.
-            Some("env") => {
-                let object = value.as_object();
-                object.is_some_and(|it| it.properties().is_empty()) || is_empty_list(&value)
-            }
+            Some("env") => is_empty(&value),
             Some(_) | None => false,
         }
     };
@@ -136,6 +131,11 @@ pub(crate) fn is_only((entry, bridge): (&CstObject, &str)) -> bool {
         && members
             .iter()
             .any(|member| member.decoded_name().as_deref() == Some("command"))
+}
+
+fn is_empty(value: &CstNode) -> bool {
+    let object = value.as_object();
+    object.is_some_and(|it| it.properties().is_empty()) || is_empty_list(value)
 }
 
 fn is_empty_list(value: &CstNode) -> bool {
