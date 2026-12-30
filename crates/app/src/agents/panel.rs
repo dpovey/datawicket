@@ -132,7 +132,7 @@ impl AgentPanel {
             .flex()
             .items_center()
             .gap(px(12.))
-            .child(agent_tile(tokens))
+            .child(agent_tile(identity, tokens))
             .child(
                 div()
                     .flex_1()
@@ -214,7 +214,7 @@ impl AgentPanel {
         let facts = KeyValueList::default();
         let facts = match agent.blocked {
             true => facts,
-            false => facts.row("Connected", date(local(agent.created_at))).row(
+            false => facts.row("Allowed", date(local(agent.created_at))).row(
                 "Lapses",
                 format!("After {} unused", lasts_for(&agent.identity)),
             ),

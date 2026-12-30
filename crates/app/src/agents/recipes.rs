@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use datawicket_mcp::ClaudeProfile;
+use datawicket_ui::Logo;
 use gpui::SharedString;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,10 +15,14 @@ pub enum Program {
 
 impl Program {
     pub fn name(&self) -> &'static str {
+        self.logo().word()
+    }
+
+    pub fn logo(&self) -> Logo {
         match self {
-            Self::Claude(_) => "Claude Code",
-            Self::Codex => "Codex",
-            Self::Cursor => "Cursor",
+            Self::Claude(_) => Logo::ClaudeCode,
+            Self::Codex => Logo::Codex,
+            Self::Cursor => Logo::Cursor,
         }
     }
 

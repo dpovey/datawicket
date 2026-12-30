@@ -61,6 +61,10 @@ icons! {
 const POSTGRESQL_PATH: &str = "logos/postgresql.svg";
 const MONGODB_PATH: &str = "logos/mongodb.svg";
 const SQL_SERVER_PATH: &str = "logos/sqlserver.svg";
+const CLAUDE_CODE_PATH: &str = "logos/claude-code.svg";
+const CODEX_PATH: &str = "logos/openai.svg";
+const CURSOR_PATH: &str = "logos/cursor.svg";
+const T3_CODE_PATH: &str = "logos/t3-code.svg";
 const LOGO_FILES: &[(&str, &[u8])] = &[
     (
         POSTGRESQL_PATH,
@@ -71,6 +75,13 @@ const LOGO_FILES: &[(&str, &[u8])] = &[
         SQL_SERVER_PATH,
         include_bytes!("../assets/logos/sqlserver.svg"),
     ),
+    (
+        CLAUDE_CODE_PATH,
+        include_bytes!("../assets/logos/claude-code.svg"),
+    ),
+    (CODEX_PATH, include_bytes!("../assets/logos/openai.svg")),
+    (CURSOR_PATH, include_bytes!("../assets/logos/cursor.svg")),
+    (T3_CODE_PATH, include_bytes!("../assets/logos/t3-code.svg")),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +89,10 @@ pub enum Logo {
     PostgreSql,
     MongoDb,
     SqlServer,
+    ClaudeCode,
+    Codex,
+    Cursor,
+    T3Code,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -104,6 +119,10 @@ impl Logo {
             Self::PostgreSql => "PostgreSQL",
             Self::MongoDb => "MongoDB",
             Self::SqlServer => "SQL Server",
+            Self::ClaudeCode => "Claude Code",
+            Self::Codex => "Codex",
+            Self::Cursor => "Cursor",
+            Self::T3Code => "T3 Code",
         }
     }
 
@@ -112,6 +131,10 @@ impl Logo {
             Self::PostgreSql => POSTGRESQL_PATH,
             Self::MongoDb => MONGODB_PATH,
             Self::SqlServer => SQL_SERVER_PATH,
+            Self::ClaudeCode => CLAUDE_CODE_PATH,
+            Self::Codex => CODEX_PATH,
+            Self::Cursor => CURSOR_PATH,
+            Self::T3Code => T3_CODE_PATH,
         }
     }
 
@@ -120,6 +143,9 @@ impl Logo {
             Self::PostgreSql => tokens.postgresql,
             Self::MongoDb => tokens.mongodb,
             Self::SqlServer => tokens.sql_server,
+            Self::ClaudeCode => tokens.claude,
+            // Black or white.
+            Self::Codex | Self::Cursor | Self::T3Code => tokens.text,
         }
     }
 }

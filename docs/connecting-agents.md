@@ -6,7 +6,7 @@ The agent's configuration holds only the path of that program: no password, toke
 
 ## Add DataWicket to an agent
 
-In the app, open **Agents** at the bottom of the sidebar and press **Connect an agent**. It lists the agents on this Mac and whether each one is connected. **Connect** shows the change and makes it after you confirm. **Connect all** does that for every agent that is not connected yet, with one question. **Copy** gives you the command or text to do it yourself.
+In the app, open **Agents** at the bottom of the sidebar and press **Connect an agent**. It lists the agents on this Mac and whether each one is connected, which means that it knows how to start DataWicket. It has no access to your databases before you [allow it](#the-first-time). **Connect** shows the change and makes it after you confirm. **Connect all** does that for every agent that is not connected yet, with one question. **Copy** gives you the command or text to do it yourself.
 
 DataWicket finds them by looking at files each time you open the list. It runs nothing and writes nothing for that:
 

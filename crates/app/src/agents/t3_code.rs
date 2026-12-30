@@ -6,8 +6,6 @@ use std::path::Path;
 use gpui::SharedString;
 use url::form_urlencoded::Serializer;
 
-pub const NAME: &str = "T3 Code";
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
     pub text: SharedString,

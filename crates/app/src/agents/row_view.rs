@@ -16,7 +16,7 @@ use gpui_component::tooltip::Tooltip;
 use time::OffsetDateTime;
 
 use super::{
-    identity::identity_line,
+    identity::{agent_icon, identity_line},
     known::SavedLevels,
     page::AgentsPage,
     rows::{CELLS, Cell, Row, RowKey},
@@ -68,7 +68,11 @@ impl AgentsPage {
             Row::AgentsHead => agents_head(cx),
             Row::Agent(id) | Row::Blocked(id) => self.agent(*id, cx),
             Row::ChangedAgent(id) => self.changed_agent(*id, cx),
-            Row::NoAgents => note("No agent is connected yet.", cx),
+            Row::NoAgents => note(
+                "No agent has asked to use your databases yet. A connected agent asks the first \
+                 time that it needs one, and is here once you allow it.",
+                cx,
+            ),
             Row::BlockedHead { agents, fold } => blocked_head((*agents, *fold), cx),
             Row::LevelsHead => return levels_title(cx).into_any_element(),
             Row::Folder(folder) => folder_line(folder, cx),
@@ -145,11 +149,16 @@ impl AgentsPage {
         let words = identity_in_short((&agent.identity, agent.signer.as_deref()));
         let now = OffsetDateTime::now_utc();
         let line = columns(px(44.)).child(
-            cell(NAME_WIDTH).child(
-                with_whole("name", name_of((&agent.identity, &agent.name)))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(tokens.text),
-            ),
+            cell(NAME_WIDTH)
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(agent_icon(&agent.identity))
+                .child(
+                    with_whole("name", name_of((&agent.identity, &agent.name)))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(tokens.text),
+                ),
         );
         let line = line.child(
             div()

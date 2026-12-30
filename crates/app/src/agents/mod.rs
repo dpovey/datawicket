@@ -140,8 +140,8 @@ pub fn in_short(services: &Services, cx: &App) -> String {
         Err(_) => "could not be read".to_owned(),
         Ok(saved) => match (saved.access, saved.connected(OffsetDateTime::now_utc())) {
             (AgentAccess::Paused, _) => "all paused".to_owned(),
-            (AgentAccess::On, 0) => "none connected".to_owned(),
-            (AgentAccess::On, connected) => format!("{connected} connected"),
+            (AgentAccess::On, 0) => "none allowed yet".to_owned(),
+            (AgentAccess::On, allowed) => format!("{allowed} allowed"),
         },
     }
 }

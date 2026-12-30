@@ -1,7 +1,8 @@
 use datawicket_link::BRIDGE_NAME;
 use datawicket_mcp::T3Code;
 use datawicket_ui::{
-    ActiveTokens, Button, ButtonKind, CONTROL_RADIUS, FIELD_RADIUS, Progress, StatusRow, code_text,
+    ActiveTokens, Button, ButtonKind, CONTROL_RADIUS, FIELD_RADIUS, Icon, Logo, Progress,
+    StatusRow, code_text,
 };
 use gpui::{
     AnyElement, ClipboardItem, Context, Div, Focusable, FontWeight, Hsla, InteractiveElement,
@@ -15,7 +16,7 @@ use super::{
     guide::{Agents, Guide},
     installing::{Found, Installer, Question, Step},
     recipes::Program,
-    t3_code::{self, Request},
+    t3_code::Request,
 };
 
 /// What the dialog and the edge of the window take from the height.
@@ -38,7 +39,7 @@ fn list((found, guide): (&Found, &Guide), cx: &Context<Guide>) -> Div {
 fn intro(guide: &Guide, cx: &Context<Guide>) -> Div {
     let words = match guide.is_quitting {
         true => "DataWicket will quit after setup.",
-        false => "Choose database access when the agent first connects.",
+        false => "Each agent asks you for access the first time it needs a database.",
     };
     let programs = guide.not_connected();
     let several = programs.len() > 1;
@@ -52,12 +53,18 @@ fn intro(guide: &Guide, cx: &Context<Guide>) -> Div {
         .flex()
         .items_center()
         .gap(px(8.))
-        .child(div().flex_1().text_color(cx.tokens().muted).child(words))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_color(cx.tokens().muted)
+                .child(words),
+        )
         .children(several.then_some(all))
 }
 
 struct Row {
-    name: &'static str,
+    logo: Logo,
     /// Of all that is said about the agent, the least important.
     hint: Option<SharedString>,
     end: Vec<AnyElement>,
@@ -72,7 +79,8 @@ fn row((id, row): (String, Row), cx: &Context<Guide>) -> Stateful<Div> {
         .gap(px(8.))
         .border_t_1()
         .border_color(cx.tokens().line)
-        .child(div().font_weight(FontWeight::MEDIUM).child(row.name))
+        .child(Icon::from(row.logo))
+        .child(div().font_weight(FontWeight::MEDIUM).child(row.logo.word()))
         .child(
             div()
                 .flex_1()
@@ -107,7 +115,7 @@ fn program((installer, guide): (&Installer, &Guide), cx: &Context<Guide>) -> Sta
         Step::Failed(_) | Step::NotPutBack { .. } => vec![],
     };
     let shown = Row {
-        name: program.name(),
+        logo: program.logo(),
         hint: program.folder(),
         end,
     };
@@ -150,11 +158,11 @@ fn in_t3_code((request, found): (&Request, T3Code), cx: &Context<Guide>) -> Stat
         ),
     };
     let shown = Row {
-        name: t3_code::NAME,
+        logo: Logo::T3Code,
         hint,
         end,
     };
-    row((t3_code::NAME.to_owned(), shown), cx)
+    row((Logo::T3Code.word().to_owned(), shown), cx)
 }
 
 fn asks((question, read): (&Question, &ScrollHandle), cx: &Context<Guide>) -> Div {

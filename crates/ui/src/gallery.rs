@@ -291,8 +291,16 @@ fn icons() -> Vec<AnyElement> {
         .iter()
         .map(|name| Icon::from(*name).into_any_element())
         .chain(
-            [Logo::PostgreSql, Logo::MongoDb, Logo::SqlServer]
-                .map(|logo| Icon::from(logo).into_any_element()),
+            [
+                Logo::PostgreSql,
+                Logo::MongoDb,
+                Logo::SqlServer,
+                Logo::ClaudeCode,
+                Logo::Codex,
+                Logo::Cursor,
+                Logo::T3Code,
+            ]
+            .map(|logo| Icon::from(logo).into_any_element()),
         )
         .collect()
 }
