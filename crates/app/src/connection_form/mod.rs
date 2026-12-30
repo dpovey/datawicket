@@ -25,7 +25,7 @@ use gpui_component::input::InputState;
 use self::{
     address::{Spec, Unreadable},
     boxes::Boxes,
-    choices::Gap,
+    choices::{Gap, PasswordBox},
     draft::{Draft, Origin},
     running::{Test, Work},
     trouble::Trouble,
@@ -65,6 +65,8 @@ pub struct ConnectionForm {
     trouble: Option<Trouble>,
     work: Option<Work>,
     is_saving: bool,
+    /// None is saved, though the connection signs in with one.
+    lacks_password: bool,
     scroll: ScrollHandle,
     services: Services,
     _events: Vec<Subscription>,
@@ -115,12 +117,21 @@ impl ConnectionForm {
             trouble: None,
             work: None,
             is_saving: false,
+            lacks_password: false,
             scroll: ScrollHandle::new(),
             services,
         };
         form.show_hints(window, cx);
         form.load_profiles(cx);
         form
+    }
+
+    /// The connection could not be opened, because no password is saved for it.
+    pub fn ask_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.lacks_password = true;
+        self.gap = self.draft.gap(PasswordBox::Empty);
+        self.show_hints(window, cx);
+        cx.notify();
     }
 
     fn load_profiles(&self, cx: &Context<Self>) {
@@ -151,7 +162,8 @@ impl ConnectionForm {
         match self.subject {
             Subject::New(_) => false,
             Subject::Saved(_) => {
-                self.original.sign_in.kind() == SignInKind::Password
+                !self.lacks_password
+                    && self.original.sign_in.kind() == SignInKind::Password
                     && has_same_destination(&self.original, &self.draft.connection())
             }
         }

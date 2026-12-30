@@ -2,7 +2,7 @@
 
 use std::{env, fs, path::Path, process::Command};
 
-use datawicket_core::connection::{Connection, EngineId};
+use datawicket_core::connection::{Connection, EngineId, SignIn};
 use gpui::ClipboardItem;
 
 use super::*;
@@ -192,10 +192,39 @@ fn a_password_is_never_printed() {
         .output()
         .unwrap();
     assert!(output.status.success());
-    assert!(holds(&output.stdout, "4 passed"));
+    assert!(holds(&output.stdout, "5 passed"));
     assert!(
         ![output.stdout, output.stderr]
             .iter()
             .any(|printed| holds(printed, PASSWORD))
     );
+}
+
+#[gpui::test]
+fn a_click_asks_for_a_password_that_is_not_saved(cx: &mut TestAppContext) {
+    let shop = Connection {
+        engine: EngineId("postgres".to_owned()),
+        sign_in: SignIn::Password,
+        ..connection(Environment::Development)
+    };
+    let id = shop.id;
+    let mut it = open_on(World::with_urls(vec![shop]), "", cx);
+    let row = it.sidebar(|sidebar, _| sidebar.place_in_row(0, 0.5));
+    it.cx.simulate_click(row, Modifiers::none());
+    it.wait_for(Opened::open_tabs, &1);
+    assert_eq!(it.rows(), ["shop*", "(NeedsPassword)"]);
+    assert_eq!(it.statuses(), [Status::NeedsPassword(id)]);
+
+    // Without one it does not go on.
+    it.cx.simulate_keystrokes("enter");
+    it.cx.run_until_parked();
+    assert_eq!(it.open_tabs(), 1);
+
+    // The keyboard is in the password field already.
+    it.cx.simulate_input(PASSWORD);
+    it.cx.simulate_keystrokes("enter");
+    it.wait_for_rows(&["shop*", "(Empty)"]);
+    assert_eq!(it.open_tabs(), 0);
+    assert_eq!(it.statuses(), [Status::Open]);
+    assert_eq!(*it.database.passwords.lock().unwrap(), [PASSWORD]);
 }

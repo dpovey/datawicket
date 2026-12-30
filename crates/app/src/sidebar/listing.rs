@@ -4,8 +4,8 @@ use gpui::{Context, Task};
 use tokio_util::task::AbortOnDropHandle;
 
 use super::{
-    Sidebar,
-    link::{Work, person},
+    Sidebar, SidebarEvent,
+    link::{Status, Work, person},
     objects::{Contents, objects},
 };
 use crate::console::sentence;
@@ -44,6 +44,9 @@ impl Sidebar {
             Listing::NotOpen => before.filter(|it| *it != Contents::Loading),
         };
         let work = link.work.take();
+        if let Status::NeedsPassword(id) = link.status() {
+            cx.emit(SidebarEvent::AskPassword(id));
+        }
         self.state_changed(cx);
         if work.is_some_and(|work| work.is_outdated) {
             self.list_again(id, cx);

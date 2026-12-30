@@ -82,14 +82,24 @@ pub fn open_view(
     }
 }
 
+/// Why a form opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormReason {
+    Edit,
+    NoPassword,
+}
+
 /// `tab` is the one the form will be in. `None` when the connection is gone.
 pub fn open_form(
-    (subject, tab): (Subject, TabId),
+    (subject, reason, tab): (Subject, FormReason, TabId),
     services: &Services,
     (window, cx): (&mut Window, &mut Context<Shell>),
 ) -> Option<OpenView> {
     let draft = first_draft(subject, services, cx)?;
     let form = cx.new(|cx| ConnectionForm::new((subject, draft, services.clone()), window, cx));
+    if reason == FormReason::NoPassword {
+        form.update(cx, |form, cx| form.ask_password(window, cx));
+    }
     Some(OpenView {
         changes: vec![
             cx.observe(&form, |_, _, cx| cx.notify()),

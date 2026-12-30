@@ -98,6 +98,8 @@ pub enum InFront {
 pub enum SidebarEvent {
     NewQuery(ConnectionId),
     OpenForm(Subject),
+    /// Opens the form of a connection that has none.
+    AskPassword(ConnectionId),
     OpenObject(ConnectionId, ObjectRef, OpenAs),
     /// Other folders are collapsed now.
     Folded,
@@ -343,7 +345,7 @@ impl Sidebar {
                     Note::Loading | Note::Empty => return,
                     Note::NeedsAwsSignIn => self.activate_connection(connection, cx),
                     Note::WaitingForBrowser => self.close_up(connection, cx),
-                    Note::Failed(_) => self.open(connection, cx),
+                    Note::NeedsPassword | Note::Failed(_) => self.open(connection, cx),
                 }
                 // The note is gone.
                 self.select(RowKey::Item(Item::Connection(connection)), cx);
@@ -373,7 +375,9 @@ impl Sidebar {
         };
         match (link.status(), &link.contents) {
             (Status::NeedsAwsSignIn { profile }, _) => self.sign_in_to_aws((id, profile), cx),
-            (Status::Failed(_), _) | (Status::Closed | Status::Open, None) => self.open(id, cx),
+            // One can be saved since then. When there is still none, it asks.
+            (Status::NeedsPassword(_) | Status::Failed(_), _)
+            | (Status::Closed | Status::Open, None) => self.open(id, cx),
             (Status::Closed | Status::Open | Status::Opening(_), Some(_)) => self.close_up(id, cx),
             (Status::Opening(_), None) | (Status::WaitingForBrowser, _) => {}
         }

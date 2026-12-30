@@ -16,7 +16,7 @@ use super::{
     OpenTab, Purpose, Shell,
     layout::{SavedTab, TabKind},
     pages::{Page, open_page},
-    view::{OpenView, open_form},
+    view::{FormReason, OpenView, open_form},
 };
 use crate::{
     actions::{
@@ -63,7 +63,7 @@ impl Shell {
             }))
             .on_action(cx.listener(|shell, _: &NewConnection, window, cx| {
                 let folder = shell.connections.read(cx).folder_for_new(cx);
-                shell.open_form(Subject::New(folder), (window, cx));
+                shell.open_form((Subject::New(folder), FormReason::Edit), (window, cx));
             }))
             .on_action(cx.listener(|shell, _: &NewFolder, window, cx| {
                 shell.go_to_connections(window, cx);
@@ -145,7 +145,12 @@ impl Shell {
         (window, cx): (&mut Window, &mut Context<Self>),
     ) {
         match event {
-            SidebarEvent::OpenForm(subject) => self.open_form(*subject, (window, cx)),
+            SidebarEvent::OpenForm(subject) => {
+                self.open_form((*subject, FormReason::Edit), (window, cx));
+            }
+            SidebarEvent::AskPassword(id) => {
+                self.open_form((Subject::Saved(*id), FormReason::NoPassword), (window, cx));
+            }
             SidebarEvent::OpenObject(connection, object, open_as) => {
                 let found = OpenFound {
                     target: Target::Object(*connection, object.clone()),
@@ -164,14 +169,19 @@ impl Shell {
         }
     }
 
-    fn open_form(&mut self, subject: Subject, (window, cx): (&mut Window, &mut Context<Self>)) {
+    fn open_form(
+        &mut self,
+        (subject, reason): (Subject, FormReason),
+        (window, cx): (&mut Window, &mut Context<Self>),
+    ) {
         let purpose = Purpose::Form(subject);
         let open = self.tabs.iter().position(|tab| tab.purpose == purpose);
         match (subject, open) {
             (Subject::Saved(_), Some(position)) => self.tabs.activate(position),
             (Subject::New(_), _) | (Subject::Saved(_), None) => {
                 let id = TabId::generate();
-                let Some(form) = open_form((subject, id), &self.services, (window, cx)) else {
+                let Some(form) = open_form((subject, reason, id), &self.services, (window, cx))
+                else {
                     return;
                 };
                 let tab = OpenTab::showing(form, (id, purpose), (window, cx));

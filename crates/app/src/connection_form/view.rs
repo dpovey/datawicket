@@ -370,6 +370,7 @@ impl View for Entity<ConnectionForm> {
     fn focus(&self, window: &mut Window, cx: &mut App) {
         let form = self.read(cx);
         let input = match form.subject {
+            Subject::Saved(_) if form.lacks_password => form.boxes.password.clone(),
             Subject::New(_) => form.boxes.url.clone(),
             Subject::Saved(_) => form.boxes.texts.name.clone(),
         };
