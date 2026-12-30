@@ -167,6 +167,9 @@ impl ConnectionForm {
             form,
         });
         self.gap = self.draft.gap(self.password_box(cx));
+        // What is typed now takes the place of half a password.
+        let password = &self.boxes.password;
+        password.update(cx, |input, cx| input.select_all(window, cx));
         self.show_hints(window, cx);
         cx.notify();
     }

@@ -380,7 +380,6 @@ fn asking_again_still_takes_the_password(cx: &mut TestAppContext) {
     it.wait_for(Opened::open_tabs, &1);
     it.cx.simulate_input("half");
     it.click_and_go_on("");
-    it.cx.simulate_keystrokes("cmd-a");
     it.enter_password();
     it.wait_for_rows(&["shop*", "(Empty)"]);
     assert_eq!((it.open_tabs(), it.used_passwords()), (0, 1));

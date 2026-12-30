@@ -214,11 +214,10 @@ impl Sidebar {
     }
 
     fn open_saved_behind(&mut self, cx: &mut Context<Self>) {
-        let (listed, unlisted) = mem::take(&mut self.saved_behind)
+        let (listed, unlisted): (BTreeSet<_>, _) = mem::take(&mut self.saved_behind)
             .into_iter()
             .partition(|id| self.links.contains_key(id));
         self.saved_behind = unlisted;
-        let listed: BTreeSet<_> = listed;
         for id in listed {
             self.open(id, cx);
         }
